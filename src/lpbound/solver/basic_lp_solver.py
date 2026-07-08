@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 from ortools.linear_solver import pywraplp
 
@@ -15,15 +17,16 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 
 
 def run_base_lp_solver(
-    join_pool_map: dict[AliasColPair, int],
-    join_pool_alias_map: dict[str, list[int]],
-    aliases: list[str],
-    statistics_dict: Stats,
-    domain_size_statistics: DomainSizeStats,
-    demo_mode: bool = False,
-    dump_lp_program_file: str | None = None,
-    verbose: bool = False,
-) -> tuple[float, list[tuple[str, float]]]:
+        join_pool_map: dict[AliasColPair, int],
+        join_pool_alias_map: dict[str, list[int]],
+        aliases: list[str],
+        statistics_dict: Stats,
+        domain_size_statistics: DomainSizeStats,
+        demo_mode: bool = False,
+        dump_lp_program_file: str | None = None,
+        verbose: bool = False,
+        compute_p_norms: bool = False,
+) -> tuple[float, dict[int, float]]:
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
 
@@ -71,6 +74,39 @@ def run_base_lp_solver(
     if verbose:
         print("----> objective entropy: ", objective_entropy)
 
+    # TODO also build some framework kind of thing for measuring the delay this causes.
+
+    # TODO for later maybe: need one set of lp norms per join variable in the output. In general how do multiple join
+    #  variables get handled in the LP? Currently getting one variable per relation? (I guess the join pools also add extra variables)
+    if compute_p_norms:
+        if dump_lp_program_file:
+            lp_norm_dump_folder = dump_lp_program_file.replace(".lp", "_norms")
+            os.makedirs(lp_norm_dump_folder, exist_ok=True)
+
+        join_pool_ids = set(join_pool_map.values())
+
+        p_norms = {}
+        for join_id in join_pool_ids:
+            for p in list(range(1, 10 + 1)) + ["_inf"]: # TODO also get this from the LPBound config?
+                # TODO p = l0
+                if p == "_inf":
+                    # h(X|Y)
+                    solver.Maximize(lp_variables[objective_entropy] - lp_variables[str(join_id)])
+                else:
+                    solver.Maximize(lp_variables[objective_entropy] - (p - 1) / p * lp_variables[str(join_id)])
+                # TODO is there another way to make this parameterized somehow
+                status = solver.Solve()
+
+                if status == pywraplp.Solver.OPTIMAL:
+                    solution = float(solver.Objective().Value())
+                    p_norms[p] = 2 ** solution
+
+                    # dump LP to into a separate folder, one file for each p
+                    with open(lp_norm_dump_folder + "/l" + str(p) + "_norm.lp", "w") as f:
+                        lp_object = solver.ExportModelAsLpFormat(False)
+                        lp_string = str(lp_object)  # Convert SwigPyObject to string
+                        f.write(lp_string)
+
     solver.Maximize(lp_variables[objective_entropy])
 
     if dump_lp_program_file:
@@ -101,6 +137,9 @@ def run_base_lp_solver(
             dual_value = constraint.dual_value()
             if dual_value > 0:
                 active_constraints.append((constraint.name(), dual_value))
-        return 2**solution, active_constraints
+        return 2 ** solution, active_constraints
 
-    return 2**solution, []
+    if compute_p_norms:
+        return 2 ** solution, p_norms  # TODO check output type change...
+    else:
+        return 2 ** solution, {}
