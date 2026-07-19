@@ -1,6 +1,5 @@
 import re
 
-
 from lpbound.config.lpbound_config import LpBoundConfig
 
 # from lpbound.solver.lp_solver import run_solver
@@ -25,11 +24,13 @@ def _add_count_to_distinct(sql_query: str) -> str:
 
 
 def estimate(
-    input_query_sql: str,
-    config: LpBoundConfig,
-    dump_lp_program_file: str | None = None,
-    verbose: bool = False,
-) -> float:
+        input_query_sql: str,
+        config: LpBoundConfig,
+        dump_lp_program_file: str | None = None,
+        verbose: bool = False,
+        compute_p_norms: bool = False,
+        compute_p_norms_fast: bool = False,
+) -> tuple[float, dict[int, float]]:
     # handle groupby queries
     query_sql = input_query_sql
     if "*" in input_query_sql:  # convert the * to COUNT(*)
@@ -44,8 +45,8 @@ def estimate(
 
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config)
 
-    method = "base" if jg.is_groupby else "berge"
-    estimation, _ = run_solver(
+    method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
+    estimation, p_norms = run_solver(
         jg,
         statistics,
         domain_size_statistics,
@@ -53,9 +54,12 @@ def estimate(
         demo_mode=False,
         dump_lp_program_file=dump_lp_program_file,
         verbose=verbose,
+        compute_p_norms=compute_p_norms,
+        compute_p_norms_fast=compute_p_norms_fast,
     )
 
-    return estimation
+    return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and
+    # TODO p_norm and turn estimate() that just calls estimate_p_norm with compute_p_norms = False and extracts and returns just the estimate
 
 
 def build_lpbound_statistics(lpbound_config: LpBoundConfig) -> dict[str, float]:

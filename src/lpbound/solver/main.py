@@ -6,15 +6,16 @@ from lpbound.utils.types import DomainSizeStats, Stats
 
 
 def run_solver(
-    join_graph: JoinGraph,
-    statistics_dict: Stats,
-    domain_size_statistics: DomainSizeStats,
-    method: str = "berge",
-    demo_mode: bool = False,
-    dump_lp_program_file: str | None = None,
-    verbose: bool = False,
+        join_graph: JoinGraph,
+        statistics_dict: Stats,
+        domain_size_statistics: DomainSizeStats,
+        method: str = "berge",
+        demo_mode: bool = False,
+        dump_lp_program_file: str | None = None,
+        verbose: bool = False,
+        compute_p_norms: bool = False,
+        compute_p_norms_fast: bool = False,
 ):
-
     join_pool_map = join_graph.join_pool_map
     join_pool_alias_map = join_graph.join_pool_alias_map
     aliases = list(join_graph.vertices.keys())
@@ -29,6 +30,7 @@ def run_solver(
             demo_mode=demo_mode,
             dump_lp_program_file=dump_lp_program_file,
             verbose=verbose,
+            # compute_p_norms=compute_p_norms, #TODO implement
         )
     elif method == "base":
         return run_base_lp_solver(
@@ -40,6 +42,8 @@ def run_solver(
             demo_mode=demo_mode,
             dump_lp_program_file=dump_lp_program_file,
             verbose=verbose,
+            compute_p_norms=compute_p_norms,
+            compute_p_norms_fast=compute_p_norms_fast
         )
     else:
         raise ValueError(f"Method {method} not supported")

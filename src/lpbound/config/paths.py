@@ -2,8 +2,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-class LpBoundPaths:
 
+class LpBoundPaths:
     # Base paths
     LPBOUND_DIR: Path = Path(__file__).resolve().parent
     PROJ_ROOT_DIR: Path = LPBOUND_DIR.parent.parent.parent
@@ -27,6 +27,8 @@ class LpBoundPaths:
         "jobrange": "imdb",
         "stats": "stats",
         "subgraph_matching": "dblp",
+        "sqlstorm_job": "imdb",
+        "tpcds": "tpcds",
     }
 
     # Used for duckdb to find the database name
@@ -36,6 +38,8 @@ class LpBoundPaths:
         "jobrange": "jobrange",
         "stats": "stats",
         "subgraph_matching": "subgraph_matching",
+        "sqlstorm_job": "imdb",
+        "tpcds": "tpcds",
     }
 
     GROUPBY_DB_NAME_DICT: dict[str, str] = {

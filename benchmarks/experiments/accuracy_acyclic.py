@@ -1,10 +1,12 @@
 import json
 import os
+
+import numpy as np
 from duckdb import DuckDBPyConnection
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 import sys
-
+import duckdb  # TODO remove
 import pandas as pd
 
 from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
@@ -25,7 +27,7 @@ from benchmarks.approaches.duckdb_helper.duckdb_helper import (
 )
 
 
-def estimation_experiment(config: LpBoundConfig, verbose: bool = False):
+def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload_file=None):
     benchmark = config.benchmark_name
 
     dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/{benchmark}/"
@@ -34,7 +36,8 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False):
     os.makedirs(estimation_result_path, exist_ok=True)
 
     # workload file
-    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    if workload_file is None:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
     # read the query from the workload file
     with open(workload_file, "r") as f:
         queries = f.readlines()
@@ -43,7 +46,9 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False):
 
     estimates: list[float] = []
     p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (
-                list(range(1, 10 + 1)) + ["_inf"])}  # the dictionary goes p -> list of p-norms with that specific p
+            list(range(1, 10 + 1)) + ["_inf"])}  # the dictionary goes p -> list of p-norms with that specific p
+    p_norms_per_p_loose_bound: dict[int | str, list[float]] = {p: [] for p in (
+            list(range(1, 10 + 1)) + ["_inf"])}  # same structure but for the looser estimates that don't run another LP
     this_query_ids: list[int] = []
 
     for i in tqdm(range(len(query_ids))):
@@ -58,12 +63,26 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False):
             config=config,
             dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
             verbose=verbose,
-            compute_p_norms=True
+            compute_p_norms=True,
+            compute_p_norms_fast=False
+        )
+
+        # estimating lp norms with a looser bound without resolving LPs for each norm
+        this_estimate, p_norms_loose_bound = estimate(
+            input_query_sql=query_sql,
+            config=config,
+            dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
+            verbose=verbose,
+            compute_p_norms=False,
+            compute_p_norms_fast=True
         )
 
         estimates.append(this_estimate)
         for p, norm in p_norms.items():
             p_norms_per_p[p].append(norm)
+
+        for p, p_norm_loose_bound in p_norms_loose_bound.items():
+            p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
 
     result_dictionary = {
         "QueryID": this_query_ids,
@@ -71,6 +90,8 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False):
     }
     for p, norms_list in p_norms_per_p.items():
         result_dictionary["l" + str(p)] = norms_list
+    for p, norms_list in p_norms_per_p_loose_bound.items():
+        result_dictionary["loose_est_l" + str(p)] = norms_list
 
     result = pd.DataFrame(result_dictionary)
 
@@ -134,31 +155,33 @@ def estimation_experiment_other_approaches(benchmark: str, approach: str):
     result.to_csv(f"{estimation_result_path}/{approach}_{benchmark}_full_estimations.csv", index=False)
 
 
-def build_benchmarks():
-    for benchmark in [  # "stats",
-        "joblight"  # , "jobrange", "jobjoin",
-        # "sqlstorm_job"
-    ]:
-        lpbound_config = LpBoundConfig(
-            benchmark_name=benchmark,
-            num_mcvs=5000,
-            num_buckets=128,
-            p_max=10,
-        )
-        build_lpbound_statistics(lpbound_config)
+def build_benchmarks(benchmark):
+    # for benchmark in [  # "stats",
+    #    "joblight"  # , "jobrange", "jobjoin",
+    #    # "sqlstorm_job"
+    # ]:
+    lpbound_config = LpBoundConfig(
+        benchmark_name=benchmark,
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=True,
+    )
+    build_lpbound_statistics(lpbound_config)
 
 
-def estimation_benchmarks():
-    for benchmark in [  # "stats",
-        "joblight"  # , "jobrange", "jobjoin",
-        # "sqlstorm_job"
-    ]:
-        config = LpBoundConfig(
-            benchmark_name=benchmark,
-            p_max=10,
-        )
+def estimation_benchmarks(benchmark, workload_file=None):
+    # for benchmark in [  # "stats",
+    #    "joblight"  # , "jobrange", "jobjoin",
+    # "sqlstorm_job"
+    # ]:
+    config = LpBoundConfig(
+        benchmark_name=benchmark,
+        p_max=10,
+        enable_groupby=True,
+    )
 
-        estimation_experiment(config)
+    estimation_experiment(config, workload_file=workload_file)
 
 
 def compute_outputs_true_lp_norms(benchmark: str = "joblight"):
@@ -180,10 +203,18 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight"):
         benchmark_query = queries[query_id - 1]
 
         # TODO find shared join-pool variable(s) in a more structured/general matter...
-        join_column = "t.id"  # all joblight queries join on that
+        #  maybe can use the join_pool_map keys() Though also not that important issue...
+        if benchmark == "joblight":
+            join_column = "t.id"  # all joblight queries join on t.id
+        elif benchmark == "tpcds":
+            join_column = "d.d_date_sk"
 
         # setting an additional output column to reference when building the degree sequences
-        benchmark_query = benchmark_query.replace("SELECT *", "SELECT " + join_column + " as jc, *")
+        benchmark_query = benchmark_query.replace("SELECT *",
+                                                  "SELECT " + join_column + " as jc, *")  # TODO also get this to work with "select distinct"
+        # TODO join_column should here be the group by column
+        # TODO currently manually setting the group by vars name with " as jc"
+
         benchmark_query = benchmark_query.replace(";", "")
 
         full_sql = f"""WITH OUTPUT_TABLE as ({benchmark_query}), 
@@ -228,17 +259,15 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight"):
 
         result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
         if not wrote_once:
-            result.to_csv(result_path, index=False, mode="w",
-                          header=True)
+            result.to_csv(result_path, index=False, mode="w", header=True)
             wrote_once = True
         else:
-            result.to_csv(result_path, index=False, mode="a",
-                          header=False)
+            result.to_csv(result_path, index=False, mode="a", header=False)
 
 
-def compare_true_and_estimated_p_norms():
+def compare_true_and_estimated_p_norms(benchmark="joblight"):
     # compares estimated lp norms with true lp norms
-    benchmark = "joblight"
+
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
     true_norms_df = pd.read_csv(filepath_true_norms)
@@ -246,43 +275,117 @@ def compare_true_and_estimated_p_norms():
 
     true_norms_dict = true_norms_df.to_dict()
     estimated_norms_dict = estimated_norms_df.to_dict()
-    print(true_norms_dict)
-    print(estimated_norms_dict)
 
     p_values = list(range(1, 10 + 1)) + ["_inf"]
 
     overestimation_dict = {}
+    overestimation_dict_looser_bounds = {}
     row_numbers = range(len(true_norms_dict["QueryID"]))
     for i in row_numbers:
         query_id = true_norms_dict["QueryID"][i]
+
+        if not np.absolute(
+                estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["l1"][i]) < 0.001 or not np.absolute(
+            estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["loose_est_l1"][i]) < 0.001:
+            print("on query " + str(i))
+            print("lpbound_estimate", estimated_norms_dict["lpbound_Estimate"][i])
+            print("l1", estimated_norms_dict["l1"][i])
+            print("loose_est_l1", estimated_norms_dict["loose_est_l1"][i])
+            print("------------")
+
         overestimation_dict[query_id] = {}
+        overestimation_dict_looser_bounds[query_id] = {}
         for p in p_values:
             true_norm = true_norms_dict["l" + str(p)][i]
             estimated_norm = estimated_norms_dict["l" + str(p)][i]
             overestimation_quotient = estimated_norm / true_norm
             overestimation_dict[query_id][p] = overestimation_quotient
-            print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
-            print("true:  ", true_norm)
-            print("estimated: ", estimated_norm)
+
+            estimated_norm_looser_bounds = estimated_norms_dict["loose_est_l" + str(p)][i]
+            overestimation_quotient_looser_bounds = estimated_norm_looser_bounds / true_norm
+            overestimation_dict_looser_bounds[query_id][p] = overestimation_quotient_looser_bounds
+
+            diff = estimated_norm_looser_bounds - estimated_norm
+
+            if overestimation_quotient_looser_bounds <= 1 or overestimation_quotient <= 1:
+                print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
+                print("true:  ", true_norm)
+                print("estimated: ", estimated_norm)
+                print("loose estimate ", estimated_norm_looser_bounds)
+                print("difference: ", diff)
+                print("")
+                # assert False
 
     plt.figure()
     for query_id in overestimation_dict.keys():
-        plt.scatter([str(p) for p in p_values], [overestimation_dict[query_id][p] for p in p_values], label=query_id)
+        plt.scatter([str(p) for p in p_values], [overestimation_dict[query_id][p] for p in p_values], color="red", )
+        # label="using multiple LPs")
+        plt.scatter([str(p) for p in p_values], [overestimation_dict_looser_bounds[query_id][p] for p in p_values],
+                    color="blue", )  # label="reusing og LP solution variables")
         # plt.scatter(p_values, [true_norms_dict["l" + str(p)][query_id - 1] for p in p_values], label=str(query_id) + "_true")
         # plt.scatter(p_values, [estimated_norms_dict["l" + str(p)][query_id - 1] for p in p_values],
         #           label=str(query_id) + "_estimated")
 
     # plt.legend()
+    plt.ylabel("overestimation quotient")
     plt.show()
+
+    plt.figure()
+    width = 0.2
+    positions_A = [i - width for i in range(1, 12)]
+    positions_B = [i + width for i in range(1, 12)]
+
+    plt.boxplot([[overestimation_dict[query_id][p] for query_id in overestimation_dict.keys()] for p in p_values],
+                label="using multiple LPs", positions=positions_A, widths=0.25)
+    plt.boxplot(
+        [[overestimation_dict_looser_bounds[query_id][p] for query_id in overestimation_dict_looser_bounds.keys()] for p
+         in p_values],
+        label="reusing og LP solution variables", positions=positions_B, widths=0.25,
+        boxprops=dict(color="red"))  # TODO fix, just wanting to set a color, but seems difficult...
+
+    plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 11)] + ["_inf"])
+    plt.yscale('log')
+    plt.ylabel("overestimation quotient (log-scale)")
+    plt.legend()
+    plt.show()
+    # TODO l1 norms should be the same between fast and true??!!??
+
+
+def create_tpcds_dataset():
+    con = duckdb.connect()
+
+    con.sql("CALL dsdgen(sf=1)")
+    tables = con.sql("SELECT table_name FROM information_schema.tables WHERE table_schema='main'").fetchall()
+
+    # Export each table
+    for (t,) in tables:
+        con.sql(f"COPY {t} TO '{t}.csv' (HEADER, DELIMITER ',');")
+        print(t + ".csv")
 
 
 if __name__ == "__main__":
-    build_benchmarks()
-    estimation_benchmarks()
+    # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
+    # Would need some added logic to get the benchmark "LPBound-ready"
+    benchmarks_to_use = [
+        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
+    for benchmark in benchmarks_to_use:
+        if benchmark == "job_gby":
+            # \\wsl$\Ubuntu\home\vincent\LpBound\benchmarks\workloads\joblight_gby\joblight_groupby_small.sql
+            workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
+        else:
+            workload_file = None
 
-    compute_outputs_true_lp_norms()
+        build_benchmarks(benchmark)
+        estimation_benchmarks(benchmark, workload_file)
+        # TODO adjust these 2 functions to actually work with different benchmarks, too
+        if benchmark == "joblight":
+            compute_outputs_true_lp_norms(benchmark)
 
-    compare_true_and_estimated_p_norms()
+        compare_true_and_estimated_p_norms(benchmark)
+
+    # TODO implement & compare against self join solution
+    # TODO compare runtime with computing each norm individually (without warm-starting). Probably not that important.
+    # TODO what would probably be doable and helpful(?) is computing the estimation time increase this causes.
     exit()
 
     # get the approach name from the command line
