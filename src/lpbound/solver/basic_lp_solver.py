@@ -80,7 +80,7 @@ def run_base_lp_solver(
     # TODO for later maybe: need one set of lp norms per join variable in the output. In general how do multiple join
     #  variables get handled in the LP? Currently getting one variable per relation? (I guess the join pools also add extra variables
     if compute_p_norms:
-        prev_entropy = None  # TODO debug var, remove later on
+        # prev_entropy = None  # TODO debug var, remove later on
         if dump_lp_program_file:
             lp_norm_dump_folder = dump_lp_program_file.replace(".lp", "_norms")
             os.makedirs(lp_norm_dump_folder, exist_ok=True)
@@ -101,10 +101,11 @@ def run_base_lp_solver(
                 status = solver.Solve()
 
                 cur_entropy = lp_variables[objective_entropy].solution_value()
-                if prev_entropy:
-                    print(np.absolute(
-                        cur_entropy - prev_entropy) <= 0.01)  # TODO remove or maybe convert into some kind of counter or similar
-                prev_entropy = cur_entropy
+
+                # if prev_entropy:
+                # print(np.absolute(
+                #    cur_entropy - prev_entropy) <= 0.01)  # TODO remove or maybe convert into some kind of counter or similar
+                # prev_entropy = cur_entropy
 
                 if status == pywraplp.Solver.OPTIMAL:
                     solution = float(solver.Objective().Value())

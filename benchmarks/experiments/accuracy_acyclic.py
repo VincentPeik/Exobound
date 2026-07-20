@@ -1,5 +1,6 @@
 import json
 import os
+import timeit
 
 import numpy as np
 from duckdb import DuckDBPyConnection
@@ -51,40 +52,66 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
             list(range(1, 10 + 1)) + ["_inf"])}  # same structure but for the looser estimates that don't run another LP
     this_query_ids: list[int] = []
 
-    for i in tqdm(range(len(query_ids))):
-        query_id = query_ids[i]
+    # estimating each p norm with an additional LP
+    args_compute_p_norms = {"input_query_sql": 1,
+                            "config": config,
+                            "dump_lp_program_file": "",
+                            "verbose": verbose,
+                            "compute_p_norms": True,
+                            "compute_p_norms_fast": False}
 
-        this_query_ids.append(query_id)
-        query_sql = queries[query_id - 1]
+    # estimating lp norms with a looser bound without resolving LPs for each norm
+    args_fast_compute = {"input_query_sql": 1,
+                         "config": config,
+                         "dump_lp_program_file": "",
+                         "verbose": verbose,
+                         "compute_p_norms": False,
+                         "compute_p_norms_fast": True}
 
-        # estimation
-        this_estimate, p_norms = estimate(
-            input_query_sql=query_sql,
-            config=config,
-            dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
-            verbose=verbose,
-            compute_p_norms=True,
-            compute_p_norms_fast=False
-        )
 
-        # estimating lp norms with a looser bound without resolving LPs for each norm
-        this_estimate, p_norms_loose_bound = estimate(
-            input_query_sql=query_sql,
-            config=config,
-            dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
-            verbose=verbose,
-            compute_p_norms=False,
-            compute_p_norms_fast=True
-        )
+    #estimating only the l1 norm, (so base LpBound)
+    args_og_lp_bound = {"input_query_sql": 1,
+                         "config": config,
+                         "dump_lp_program_file": "",
+                         "verbose": verbose,
+                         "compute_p_norms": False,
+                         "compute_p_norms_fast": False}
 
-        estimates.append(this_estimate)
-        for p, norm in p_norms.items():
-            p_norms_per_p[p].append(norm)
+    for arguments in [args_compute_p_norms, args_fast_compute, args_og_lp_bound]:
+        t_before = timeit.default_timer()
+        for i in tqdm(range(len(query_ids))):
+            query_id = query_ids[i]
 
-        for p, p_norm_loose_bound in p_norms_loose_bound.items():
-            p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+            this_query_ids.append(query_id)
+            query_sql = queries[query_id - 1]
 
-    result_dictionary = {
+            arguments["input_query_sql"] = query_sql
+            arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
+
+            # estimation with one of the two methods
+            this_estimate, p_norms = estimate(**arguments)
+
+            this_estimate, p_norms_loose_bound = estimate(
+                input_query_sql=query_sql,
+                config=config,
+                dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
+                verbose=verbose,
+                compute_p_norms=False,
+                compute_p_norms_fast=True
+            )
+
+            estimates.append(this_estimate)
+            for p, norm in p_norms.items():
+                p_norms_per_p[p].append(norm)
+
+            for p, p_norm_loose_bound in p_norms_loose_bound.items():
+                p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+
+        t_after = timeit.default_timer()
+        execution_time = t_after - t_before
+        print(execution_time, "seconds")
+
+"""    result_dictionary = {
         "QueryID": this_query_ids,
         "lpbound_Estimate": estimates,
     }
@@ -95,7 +122,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
     result = pd.DataFrame(result_dictionary)
 
-    result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
+    result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)"""
 
 
 def estimation_experiment_other_approaches(benchmark: str, approach: str):
@@ -367,7 +394,7 @@ if __name__ == "__main__":
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
     benchmarks_to_use = [
-        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
+        "joblight"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
     for benchmark in benchmarks_to_use:
         if benchmark == "job_gby":
             # \\wsl$\Ubuntu\home\vincent\LpBound\benchmarks\workloads\joblight_gby\joblight_groupby_small.sql
@@ -378,10 +405,10 @@ if __name__ == "__main__":
         build_benchmarks(benchmark)
         estimation_benchmarks(benchmark, workload_file)
         # TODO adjust these 2 functions to actually work with different benchmarks, too
-        if benchmark == "joblight":
-            compute_outputs_true_lp_norms(benchmark)
+        #if benchmark == "joblight":
+        #    compute_outputs_true_lp_norms(benchmark)
 
-        compare_true_and_estimated_p_norms(benchmark)
+        #compare_true_and_estimated_p_norms(benchmark)
 
     # TODO implement & compare against self join solution
     # TODO compare runtime with computing each norm individually (without warm-starting). Probably not that important.
