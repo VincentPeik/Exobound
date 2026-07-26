@@ -14,6 +14,7 @@ from lpbound.solver.statistics_inequalities import (
     get_groupby_objective_entropy,
 )
 from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
+import time
 
 
 def run_base_lp_solver(
@@ -27,6 +28,7 @@ def run_base_lp_solver(
         verbose: bool = False,
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
+        timer=None,
 ) -> tuple[float, dict[int, float]]:
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
@@ -80,7 +82,6 @@ def run_base_lp_solver(
     # TODO for later maybe: need one set of lp norms per join variable in the output. In general how do multiple join
     #  variables get handled in the LP? Currently getting one variable per relation? (I guess the join pools also add extra variables
     if compute_p_norms:
-        # prev_entropy = None  # TODO debug var, remove later on
         if dump_lp_program_file:
             lp_norm_dump_folder = dump_lp_program_file.replace(".lp", "_norms")
             os.makedirs(lp_norm_dump_folder, exist_ok=True)
@@ -89,29 +90,23 @@ def run_base_lp_solver(
 
         p_norms = {}  # TODO should be a dict[dict[int|str],float], i.e.: join_id -> p -> norm
         for join_id in join_pool_ids:
-            for p in list(range(1, 10 + 1)) + [
-                "_inf"]:  # TODO also get this from the LPBound config or another function argument?
-                if p == "_inf":
+            for p in list(range(1, 11 + 1)):  # TODO also get this from the LPBound config or another function argument?
+                if p == 11:  # l_inf norm
                     # max h(All_vars) - h(join_var)
                     solver.Maximize(lp_variables[objective_entropy] - lp_variables[str(join_id)])
                 else:
                     # max h(All_vars) - (p-1)/p h(join_var)
                     solver.Maximize(lp_variables[objective_entropy] - (p - 1) / p * lp_variables[str(join_id)])
-                # TODO is there another way to make this parameterized somehow?
+                time_before = time.perf_counter()
                 status = solver.Solve()
-
-                cur_entropy = lp_variables[objective_entropy].solution_value()
-
-                # if prev_entropy:
-                # print(np.absolute(
-                #    cur_entropy - prev_entropy) <= 0.01)  # TODO remove or maybe convert into some kind of counter or similar
-                # prev_entropy = cur_entropy
+                if timer:
+                    time_after = time.perf_counter()
+                    timer.add_time(time_after - time_before)
 
                 if status == pywraplp.Solver.OPTIMAL:
                     solution = float(solver.Objective().Value())
-                    p_norms[
-                        p] = 2 ** solution  # TODO double check how the other usual degree sequence things are used. Like maybe store them "small" and only take them to the exponent when using them...
-
+                    p_norms[p] = 2 ** solution
+                if dump_lp_program_file:
                     # dump LP to into a separate folder, one file for each p
                     with open(lp_norm_dump_folder + "/l" + str(p) + "_norm.lp", "w") as f:
                         lp_object = solver.ExportModelAsLpFormat(False)
@@ -127,7 +122,11 @@ def run_base_lp_solver(
             with open(dump_lp_program_file, "w") as f:
                 f.write(lp_string)
 
+    time_before = time.perf_counter()
     status = solver.Solve()
+    if timer:
+        time_after = time.perf_counter()
+        timer.add_time(time_after - time_before)
 
     if status == pywraplp.Solver.OPTIMAL:
         solution = solver.Objective().Value()
@@ -151,11 +150,13 @@ def run_base_lp_solver(
         return 2 ** solution, active_constraints
 
     if compute_p_norms_fast:
+        time_before = time.perf_counter()
+
         p_norms = {}
         join_pool_ids = set(join_pool_map.values())
         for join_id in join_pool_ids:
-            for p in list(range(1, 10 + 1)) + ["_inf"]:
-                if p == "_inf":
+            for p in list(range(1, 11 + 1)):
+                if p == 11:  # l_inf norm
                     norm_estimate = lp_variables[objective_entropy].solution_value() - lp_variables[
                         str(join_id)].solution_value()
                     p_norms[p] = 2 ** norm_estimate
@@ -163,6 +164,9 @@ def run_base_lp_solver(
                     norm_estimate = lp_variables[objective_entropy].solution_value() - (p - 1) / p * lp_variables[
                         str(join_id)].solution_value()
                     p_norms[p] = 2 ** norm_estimate
+        if timer:
+            time_after = time.perf_counter()
+            timer.add_time(time_after - time_before)
 
     if compute_p_norms or compute_p_norms_fast:
         return 2 ** solution, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"

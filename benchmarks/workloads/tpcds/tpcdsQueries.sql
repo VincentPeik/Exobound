@@ -1,0 +1,1 @@
+SELECT DISTINCT(ctr1.ctr_customer_sk) FROM customer_total_return ctr1, customer c WHERE ctr1.ctr_customer_sk = c.c_customer_sk

@@ -14,7 +14,9 @@ from lpbound.acyclic.stat_fetcher.vertex_local_pred_stats import compute_predica
 from lpbound.utils.types import DomainSizeStats, Stats
 
 
-def fetch_statistics_for_query(query: str, config: LpBoundConfig) -> tuple[Stats, DomainSizeStats, JoinGraph]:
+def fetch_statistics_for_query(query: str, config: LpBoundConfig,
+                               injected_norms: dict[tuple[str, str], list[float]] | None = None) -> tuple[
+    Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
     """
@@ -24,7 +26,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig) -> tuple[Stats
     jg = parse_sql_query_to_join_graph(query, schema_data)
 
     # Use the standalone fetch_statistics function
-    statistics = _fetch_statistics(con, jg, config.p_max)
+    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)
 
     domain_size_statistics: DomainSizeStats = {}
     if jg.is_groupby:
@@ -38,7 +40,9 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig) -> tuple[Stats
     return statistics, domain_size_statistics, jg
 
 
-def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int) -> dict[tuple[str, str], list[float]]:
+def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
+                      injected_norms: dict[tuple[str, str], list[float]] | None = None) -> dict[
+    tuple[str, str], list[float]]:
     """
     Main function to fetch all statistics for a join graph.
     Returns a dictionary mapping (alias, column) to statistics.
@@ -53,10 +57,14 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
     # 2. Fetch predicate norms for each join column
     statistics: dict[tuple[str, str], list[float]] = fetch_predicate_norms(con, join_graph, max_p)
 
+    # TODO what about predicates on the groupby table? -> probably not much, maybe predicate pushdown.
+    #  Rn just fetching the injected norms in fetch_predicate_norms if there are predicates
+    #  but gets the same norms as fetch_base_norms. Likely not ideal...
+
     # 3. Compute join pool domain sizes
-    compute_join_pool_domain_sizes(con, join_graph, statistics)
+    compute_join_pool_domain_sizes(con, join_graph, statistics, injected_norms)
 
     # 4. Compute base norms
-    statistics = fetch_base_norms(con, join_graph, statistics, max_p)
+    statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms)
 
     return statistics

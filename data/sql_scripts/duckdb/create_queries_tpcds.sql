@@ -519,3 +519,8 @@ create table store_sales
     ss_net_profit         decimal(7, 2),
     primary key (ss_item_sk, ss_ticket_number)
 );
+create table customer_total_return
+(
+    ctr_customer_sk     integer,
+    primary key (ctr_customer_sk)
+);

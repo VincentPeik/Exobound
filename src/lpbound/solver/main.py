@@ -15,6 +15,7 @@ def run_solver(
         verbose: bool = False,
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
+        timer = None,
 ):
     join_pool_map = join_graph.join_pool_map
     join_pool_alias_map = join_graph.join_pool_alias_map
@@ -43,7 +44,8 @@ def run_solver(
             dump_lp_program_file=dump_lp_program_file,
             verbose=verbose,
             compute_p_norms=compute_p_norms,
-            compute_p_norms_fast=compute_p_norms_fast
+            compute_p_norms_fast=compute_p_norms_fast,
+            timer = timer,
         )
     else:
         raise ValueError(f"Method {method} not supported")

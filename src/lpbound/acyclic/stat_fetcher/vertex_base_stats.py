@@ -29,14 +29,22 @@ def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int,
 
 
 def fetch_base_norms(
-    con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str], list[float]], max_p: int
-) -> dict[tuple[str, str], list[float]]:
+        con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str], list[float]], max_p: int,
+        injected_norms: dict[tuple[str, str], list[float]] | None = None) -> dict[tuple[str, str], list[float]]:
     """
     Fetch base norms for all join columns.
     This function modifies the provided statistics dictionary and returns it.
     """
     for v in join_graph.vertices.values():
         for join_column in v.join_columns:
+
+            # injecting precomputed norms instead of fetching
+            if injected_norms and (v.alias, join_column) in injected_norms:
+                statistics[(v.alias, join_column)] = injected_norms[(v.alias, join_column)]
+                continue
+                # skipping the usual logic, as it doesn't work anymore with injected domain size
+
+
             pool_id = join_graph.join_pool_map[(v.alias, join_column)]
             prefix_value = join_graph.join_pool_domain_size[pool_id]
 

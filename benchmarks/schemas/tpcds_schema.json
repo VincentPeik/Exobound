@@ -473,15 +473,20 @@
             "S_COUNTRY": "str",
             "S_GMT_OFFSET": "float",
             "S_TAX_PRECENTAGE": "float"
-        }
+        },
+        "CUSTOMER_TOTAL_RETURN" : {"CTR_CUSTOMER_SK": "int" }
     },
-    "join_variables": {"STORE_RETURNS" :  ["SR_RETURNED_DATE_SK"], "DATE_DIM" :  ["D_DATE_SK"]},
+    "join_variables": {"STORE_RETURNS" : ["SR_RETURNED_DATE_SK", "SR_CUSTOMER_SK"],
+        "DATE_DIM" : ["D_DATE_SK"],
+        "CUSTOMER_TOTAL_RETURN" : ["CTR_CUSTOMER_SK"],
+        "CUSTOMER": ["C_CUSTOMER_SK"]},
+
     "equality_predicate_variables": {"DATE_DIM" : ["D_YEAR"]},
     "groupby_variables": {
         "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["*"]],
         "CUSTOMER_ADDRESS": [["*"]],
         "CUSTOMER_DEMOGRAPHICS": [["*"]],
-        "CALL_CENTER": [[["*"]]],
+        "CALL_CENTER": [["*"]],
         "CUSTOMER": [["*"]],
         "WEB_SITE": [["*"]],
         "HOUSEHOLD_DEMOGRAPHICS": [["*"]],
@@ -501,7 +506,8 @@
         "REASON": [["*"]],
         "INCOME_BAND": [["*"]],
         "ITEM": [["*"]],
-        "STORE": [["*"]]
+        "STORE": [["*"]],
+        "CUSTOMER_TOTAL_RETURN" : [["*"], ["CTR_CUSTOMER_SK"]]
     },
     "range_predicate_variables": {},
     "fk_pk_joins_dict": {}

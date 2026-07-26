@@ -23,7 +23,8 @@ def produce_domain_size_sql(vertex: Vertex, join_column: str, is_groupby: bool) 
 
 
 def compute_join_pool_domain_size(
-    con: DuckDBPyConnection, join_graph: JoinGraph, pool_id: int, statistics: Stats
+        con: DuckDBPyConnection, join_graph: JoinGraph, pool_id: int, statistics: Stats,
+        injected_norms: dict[tuple[str, str], list[float]] | None = None
 ) -> None:
     """
     Compute domain size for a specific join pool.
@@ -48,7 +49,11 @@ def compute_join_pool_domain_size(
             sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
             domain_size = execute_fetchone_sql(con, sql)
             assert domain_size is not None and len(domain_size) > 0
-            num_distinct_values.append(int(domain_size[0]))
+            l0 = domain_size[0]
+            if injected_norms:
+                if (v.alias, join_column) in injected_norms:
+                    l0 = injected_norms[(v.alias, join_column)][0]
+            num_distinct_values.append(int(l0))
 
     min_value = min(num_distinct_values) if num_distinct_values else -1
     # print(f"pool_id: {pool_id}, num_distinct_values: {num_distinct_values} min: {min_value}")
@@ -57,11 +62,12 @@ def compute_join_pool_domain_size(
     join_graph.join_pool_domain_size[pool_id] = min_value
 
 
-def compute_join_pool_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph, statistics: Stats) -> None:
+def compute_join_pool_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph, statistics: Stats,
+                                   injected_norms: dict[tuple[str, str], list[float]] | None = None) -> None:
     """
     Compute domain sizes for all join pools.
     This function modifies join_graph.join_pool_domain_size.
     """
     pool_ids = set(join_graph.join_pool_map.values())
     for pool_id in pool_ids:
-        compute_join_pool_domain_size(con, join_graph, pool_id, statistics)
+        compute_join_pool_domain_size(con, join_graph, pool_id, statistics, injected_norms)

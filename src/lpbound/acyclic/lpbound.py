@@ -30,6 +30,7 @@ def estimate(
         verbose: bool = False,
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
+        timer = None,
 ) -> tuple[float, dict[int, float]]:
     # handle groupby queries
     query_sql = input_query_sql
@@ -56,6 +57,7 @@ def estimate(
         verbose=verbose,
         compute_p_norms=compute_p_norms,
         compute_p_norms_fast=compute_p_norms_fast,
+        timer=timer,
     )
 
     return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and
