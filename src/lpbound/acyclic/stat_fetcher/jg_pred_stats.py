@@ -64,7 +64,7 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
     predicate_conditions = _produce_predicate_norms_conditions(vertex, join_graph)
 
     select_clauses = (
-        ["MIN(l0)", "MIN(l1)"] + [f"POWER(MIN(l{p}), 1.0/{p})" for p in range(2, max_p + 1)] + ["MIN(l_inf)"]
+            ["MIN(l0)", "MIN(l1)"] + [f"POWER(MIN(l{p}), 1.0/{p})" for p in range(2, max_p + 1)] + ["MIN(l_inf)"]
     )
     select_clause_str = ", ".join(select_clauses)
 
@@ -92,8 +92,8 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
 
 
 def fetch_predicate_norms(
-    con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
-) -> dict[tuple[str, str], list[float]]:
+        con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
+        injected_norms: dict[tuple[str, str], list[float]] | None = None) -> dict[tuple[str, str], list[float]]:
     """
     Fetch predicate norms for all join columns.
     Returns a dictionary mapping (alias, column) to norm values.
@@ -103,6 +103,12 @@ def fetch_predicate_norms(
         for join_column in v.join_columns:
             sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph)
             if sql is not None:
+                # there are predicates
+                if injected_norms and (v.alias, join_column) in injected_norms:
+                    # overwriting with injected norms
+                    statistics[(v.alias, join_column)] = injected_norms[(v.alias, join_column)]
+                    continue
+
                 norms = execute_fetchone_sql(con, sql)
                 statistics[(v.alias, join_column)] = norms
     return statistics

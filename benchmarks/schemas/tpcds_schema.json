@@ -474,16 +474,17 @@
             "S_GMT_OFFSET": "float",
             "S_TAX_PRECENTAGE": "float"
         },
-        "CUSTOMER_TOTAL_RETURN" : {"CTR_CUSTOMER_SK": "int" }
+        "CUSTOMER_TOTAL_RETURN" : {"CTR_CUSTOMER_SK": "int", "CTR_STORE_SK": "int"}
     },
     "join_variables": {"STORE_RETURNS" : ["SR_RETURNED_DATE_SK", "SR_CUSTOMER_SK"],
         "DATE_DIM" : ["D_DATE_SK"],
-        "CUSTOMER_TOTAL_RETURN" : ["CTR_CUSTOMER_SK"],
-        "CUSTOMER": ["C_CUSTOMER_SK"]},
+        "CUSTOMER_TOTAL_RETURN" : ["CTR_CUSTOMER_SK", "CTR_STORE_SK"],
+        "CUSTOMER": ["C_CUSTOMER_SK"],
+        "STORE":  ["S_STORE_SK"]},
 
-    "equality_predicate_variables": {"DATE_DIM" : ["D_YEAR"]},
+    "equality_predicate_variables": {"DATE_DIM" : ["D_YEAR"], "STORE" : ["S_STATE"]},
     "groupby_variables": {
-        "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["*"]],
+        "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["SR_STORE_SK"],["SR_CUSTOMER_SK", "SR_STORE_SK"], ["*"]],
         "CUSTOMER_ADDRESS": [["*"]],
         "CUSTOMER_DEMOGRAPHICS": [["*"]],
         "CALL_CENTER": [["*"]],

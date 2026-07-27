@@ -1,16 +1,19 @@
 import json
 import os
-import timeit
+from math import ceil
 
 import numpy as np
 from duckdb import DuckDBPyConnection
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 import sys
-import duckdb  # TODO remove
+import duckdb  # TODO remove after testing / move duckdb stuff to other .py file
 import pandas as pd
 
+from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
 from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
+from lpbound.solver.basic_lp_solver import run_base_lp_solver
+from lpbound.solver.main import run_solver
 
 # add parent directory to the sys path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,6 +29,13 @@ from benchmarks.approaches.duckdb_helper.duckdb_helper import (
     get_duckdb_estimate,
     get_duckdb_estimate_with_time,
 )
+
+
+class Timer:
+    total_time = 0
+
+    def add_time(self, time):
+        self.total_time += time
 
 
 def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload_file=None):
@@ -47,71 +57,68 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
     estimates: list[float] = []
     p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (
-            list(range(1, 10 + 1)) + ["_inf"])}  # the dictionary goes p -> list of p-norms with that specific p
+        list(range(1, 11 + 1)))}  # the dictionary goes p -> list of p-norms with that specific p
     p_norms_per_p_loose_bound: dict[int | str, list[float]] = {p: [] for p in (
-            list(range(1, 10 + 1)) + ["_inf"])}  # same structure but for the looser estimates that don't run another LP
+        list(range(1, 11 + 1)))}  # same structure but for the looser estimates that don't run another LP
     this_query_ids: list[int] = []
+
+    timer_p_norms = Timer()
+    timer_p_norms_fast = Timer()
+    timer_lpbound = Timer()
 
     # estimating each p norm with an additional LP
     args_compute_p_norms = {"input_query_sql": 1,
                             "config": config,
-                            "dump_lp_program_file": "",
+                            "dump_lp_program_file": None,
                             "verbose": verbose,
                             "compute_p_norms": True,
-                            "compute_p_norms_fast": False}
+                            "compute_p_norms_fast": False,
+                            "timer": timer_p_norms}
 
     # estimating lp norms with a looser bound without resolving LPs for each norm
     args_fast_compute = {"input_query_sql": 1,
                          "config": config,
-                         "dump_lp_program_file": "",
+                         "dump_lp_program_file": None,
                          "verbose": verbose,
                          "compute_p_norms": False,
-                         "compute_p_norms_fast": True}
+                         "compute_p_norms_fast": True,
+                         "timer": timer_p_norms_fast}
 
-
-    #estimating only the l1 norm, (so base LpBound)
+    # estimating only the l1 norm, (so base LpBound)
     args_og_lp_bound = {"input_query_sql": 1,
-                         "config": config,
-                         "dump_lp_program_file": "",
-                         "verbose": verbose,
-                         "compute_p_norms": False,
-                         "compute_p_norms_fast": False}
+                        "config": config,
+                        "dump_lp_program_file": None,
+                        "verbose": verbose,
+                        "compute_p_norms": False,
+                        "compute_p_norms_fast": False,
+                        "timer": timer_lpbound}
 
     for arguments in [args_compute_p_norms, args_fast_compute, args_og_lp_bound]:
-        t_before = timeit.default_timer()
         for i in tqdm(range(len(query_ids))):
             query_id = query_ids[i]
 
-            this_query_ids.append(query_id)
             query_sql = queries[query_id - 1]
 
             arguments["input_query_sql"] = query_sql
-            arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
+            # arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
-            # estimation with one of the two methods
+            # estimation with one of the methods
             this_estimate, p_norms = estimate(**arguments)
 
-            this_estimate, p_norms_loose_bound = estimate(
-                input_query_sql=query_sql,
-                config=config,
-                dump_lp_program_file=f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp",
-                verbose=verbose,
-                compute_p_norms=False,
-                compute_p_norms_fast=True
-            )
+            # only append once per query id
+            if query_id not in this_query_ids:
+                this_query_ids.append(query_id)
+                estimates.append(this_estimate)
 
-            estimates.append(this_estimate)
-            for p, norm in p_norms.items():
-                p_norms_per_p[p].append(norm)
+            if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
+                for p, norm in p_norms.items():
+                    p_norms_per_p[p].append(norm)
 
-            for p, p_norm_loose_bound in p_norms_loose_bound.items():
-                p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+            if arguments["compute_p_norms_fast"]:
+                for p, p_norm_loose_bound in p_norms.items():
+                    p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
 
-        t_after = timeit.default_timer()
-        execution_time = t_after - t_before
-        print(execution_time, "seconds")
-
-"""    result_dictionary = {
+    result_dictionary = {
         "QueryID": this_query_ids,
         "lpbound_Estimate": estimates,
     }
@@ -122,7 +129,11 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
     result = pd.DataFrame(result_dictionary)
 
-    result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)"""
+    result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
+
+    print("time spend solving additional LPs (incl. reg LP)", timer_p_norms.total_time)
+    print("time spend computing norms fast (incl. reg LP)", timer_p_norms_fast.total_time)
+    print("time spend solving reg LpBound LP only", timer_lpbound.total_time)
 
 
 def estimation_experiment_other_approaches(benchmark: str, approach: str):
@@ -303,7 +314,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight"):
     true_norms_dict = true_norms_df.to_dict()
     estimated_norms_dict = estimated_norms_df.to_dict()
 
-    p_values = list(range(1, 10 + 1)) + ["_inf"]
+    p_values = list(range(1, 11 + 1))
 
     overestimation_dict = {}
     overestimation_dict_looser_bounds = {}
@@ -368,17 +379,16 @@ def compare_true_and_estimated_p_norms(benchmark="joblight"):
         [[overestimation_dict_looser_bounds[query_id][p] for query_id in overestimation_dict_looser_bounds.keys()] for p
          in p_values],
         label="reusing og LP solution variables", positions=positions_B, widths=0.25,
-        boxprops=dict(color="red"))  # TODO fix, just wanting to set a color, but seems difficult...
+        boxprops=dict(color="red"))
 
-    plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 11)] + ["_inf"])
+    plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
     plt.yscale('log')
     plt.ylabel("overestimation quotient (log-scale)")
     plt.legend()
     plt.show()
-    # TODO l1 norms should be the same between fast and true??!!??
 
 
-def create_tpcds_dataset():
+def create_tpcds_csv_files():
     con = duckdb.connect()
 
     con.sql("CALL dsdgen(sf=1)")
@@ -390,7 +400,103 @@ def create_tpcds_dataset():
         print(t + ".csv")
 
 
+def create_tpcds_query_file():
+    con = duckdb.connect()
+    con.sql(f"COPY (SELECT query FROM tpcds_queries()) TO tpcdsQueries.sql;")
+    with open("./tpcdsQueries.sql", "r") as f:
+        text = f.read()
+        all_sqls = " ".join(text.split())
+        split_sqls = all_sqls.split(";")
+        split_sqls[0] = split_sqls[0].removeprefix("query \"")
+        for i in range(len(split_sqls)):
+            split_sqls[i] = split_sqls[i].removeprefix(" \" \"")
+            split_sqls[i] = split_sqls[i].strip()
+
+    if split_sqls[-1] == "\"":
+        split_sqls = split_sqls[:-1]
+    split_sqls[-1] += ";"
+
+    # filtering out all queries that don't have subqueries
+    split_sqls = [sql for sql in split_sqls if "WITH" in sql and "GROUP" in sql]
+    with open("./tpcdsQueries.sql", "w") as f:
+        combined_queries = ";\n".join(split_sqls)
+        f.write(combined_queries)
+    # TODO more parsing probably needed. Like replacing group bys etc, if we want to run on LpBound
+
+
+def estimate_tpcds_q1():
+    dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
+    config = LpBoundConfig(
+        benchmark_name="tpcds",
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=True,
+    )
+    build_lpbound_statistics(config)
+    subquery_sql = """SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)
+                      FROM store_returns sr,
+                           date_dim d
+                      WHERE sr.sr_returned_date_sk = d.d_date_sk
+                        and d.d_year = 2000"""
+    # statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery_sql, config)
+    card_est, p_norms = estimate(input_query_sql=subquery_sql,
+                                 config=config,
+                                 dump_lp_program_file=dump_lp_program_path + "sub_query.lp",
+                                 verbose=True,
+                                 compute_p_norms=True,
+                                 compute_p_norms_fast=False)
+
+    # rebuilding statistics without group bys, as Lpbound expects the regular "norms" table instead of "norms groupby" table if the join graph doesn't have the group by attribute
+    # config.enable_groupby = False
+    # build_lpbound_statistics(config)
+
+    # TODO currently turning the main query into a group by, too, to solve the issue in an easier way
+    # TODO revert to that? Both approaches produce the same estimate here, as everything is a primary key anyway...
+    main_query_sql = f"""SELECT DISTINCT(ctr1.ctr_customer_sk)
+                    FROM customer_total_return ctr1, customer c, store s
+                    WHERE ctr1.ctr_customer_sk = c.c_customer_sk
+                        AND s.s_store_sk = ctr1.ctr_store_sk
+                        -- AND s.s_state = 'SD'
+                    """
+
+    p_norm_list = [p_norms[1]] + [p_norms[p] for p in range(1, 12)]
+    injected_norms = {("CTR1", "CTR_CUSTOMER_SK"): p_norm_list, ("CTR1", "CTR_STORE_SK"): p_norm_list}
+    # fetching statistics with the estimated norms getting used in the process already to not mess up e.g.
+    # the prefix trick by loading to small values from the fake tables
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query_sql, config, injected_norms)
+
+    # Can't generate l0 norm for subquery
+    # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality)
+    # domain size statistics should be support size or l0 norm.
+    # TODO also integrate that into stats fetching with injected norms
+    domain_size_statistics["CTR1"] = ceil(p_norms[1])
+
+    card_est, _ = run_solver(jg,
+                             statistics,
+                             domain_size_statistics,
+                             method="base",
+                             demo_mode=False,
+                             dump_lp_program_file=dump_lp_program_path + "main_query.lp",
+                             verbose=True, compute_p_norms=False, compute_p_norms_fast=False)
+    print("estimated card", card_est)
+
+    con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
+    subquery_sql_with_renamed_col = subquery_sql.replace(
+        "SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
+        "SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk")
+    main_query_sql = main_query_sql.replace("customer_total_return", "customer_total_return_new")
+    combined_query = f"""WITH customer_total_return_new AS
+         ({subquery_sql_with_renamed_col})
+         {main_query_sql}"""
+
+    true_card = con.sql(combined_query).fetchone()
+    print("true cardinality: ", true_card)
+
+
 if __name__ == "__main__":
+    estimate_tpcds_q1()
+    exit()
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
     benchmarks_to_use = [
@@ -402,28 +508,11 @@ if __name__ == "__main__":
         else:
             workload_file = None
 
-        build_benchmarks(benchmark)
+        # build_benchmarks(benchmark)
         estimation_benchmarks(benchmark, workload_file)
         # TODO adjust these 2 functions to actually work with different benchmarks, too
-        #if benchmark == "joblight":
-        #    compute_outputs_true_lp_norms(benchmark)
+        # if benchmark == "joblight":
+        # compute_outputs_true_lp_norms(benchmark)
+        # compare_true_and_estimated_p_norms(benchmark)
 
-        #compare_true_and_estimated_p_norms(benchmark)
-
-    # TODO implement & compare against self join solution
-    # TODO compare runtime with computing each norm individually (without warm-starting). Probably not that important.
-    # TODO what would probably be doable and helpful(?) is computing the estimation time increase this causes.
-    exit()
-
-    # get the approach name from the command line
-    approach = sys.argv[1] if len(sys.argv) > 1 else "lpbound"
-    assert approach in ["lpbound", "postgres", "duckdb"]
-
-    if approach == "lpbound":
-        # for lpbound
-        build_benchmarks()
-        estimation_benchmarks()
-    else:
-        # for other approaches
-        for benchmark in ["joblight", "stats", "jobrange", "jobjoin"]:
-            estimation_experiment_other_approaches(benchmark, approach)
+    # TODO compare against self join solution
