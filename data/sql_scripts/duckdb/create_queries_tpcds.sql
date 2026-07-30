@@ -522,5 +522,6 @@ create table store_sales
 create table customer_total_return
 (
     ctr_customer_sk     integer,
+    ctr_store_sk        integer,
     primary key (ctr_customer_sk)
 );
