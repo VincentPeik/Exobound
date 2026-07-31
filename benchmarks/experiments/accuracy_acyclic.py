@@ -222,6 +222,48 @@ def estimation_benchmarks(benchmark, workload_file=None):
     estimation_experiment(config, workload_file=workload_file)
 
 
+def compute_true_norms_as_df(con, benchmark_query, query_id=1):
+    full_sql = f"""WITH OUTPUT_TABLE as ({benchmark_query}), 
+                DEGREE_SEQUENCE AS (SELECT jc, COUNT(*) AS deg 
+                FROM OUTPUT_TABLE
+                WHERE jc IS NOT NULL
+                GROUP BY jc
+                HAVING COUNT(*) > 0
+                ORDER BY deg DESC
+                ),
+
+                SUMMED_POWERS as (SELECT COUNT(*) AS l0, 
+                SUM(POWER(deg, 1)) AS l1,
+                SUM(POWER(deg, 2)) AS l2, 
+                SUM(POWER(deg, 3)) AS l3, 
+                SUM(POWER(deg, 4)) AS l4, 
+                SUM(POWER(deg, 5)) AS l5,
+                SUM(POWER(deg, 6)) AS l6, 
+                SUM(POWER(deg, 7)) AS l7,
+                SUM(POWER(deg, 8)) AS l8,
+                SUM(POWER(deg, 9)) AS l9,
+                SUM(POWER(deg, 10)) AS l10,
+                MAX(deg) AS l_inf
+                FROM DEGREE_SEQUENCE)
+
+                SELECT {query_id} AS QueryID,
+                l0 AS l0,
+                POWER(l1, 1.0/1) AS l1,
+                POWER(l2, 1.0/2) AS l2,
+                POWER(l3, 1.0/3) AS l3,
+                POWER(l4, 1.0/4) AS l4,
+                POWER(l5, 1.0/5) AS l5,
+                POWER(l6, 1.0/6) AS l6,
+                POWER(l7, 1.0/7) AS l7,
+                POWER(l8, 1.0/8) AS l8,
+                POWER(l9, 1.0/9) AS l9,
+                POWER(l10, 1.0/10) AS l10,
+                l_inf AS l_inf
+                FROM SUMMED_POWERS"""
+
+    return con.execute(full_sql).df()
+
+
 def compute_outputs_true_lp_norms(benchmark: str = "joblight"):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
@@ -255,45 +297,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight"):
 
         benchmark_query = benchmark_query.replace(";", "")
 
-        full_sql = f"""WITH OUTPUT_TABLE as ({benchmark_query}), 
-                    DEGREE_SEQUENCE AS (SELECT jc, COUNT(*) AS deg 
-                    FROM OUTPUT_TABLE
-                    WHERE jc IS NOT NULL
-                    GROUP BY jc
-                    HAVING COUNT(*) > 0
-                    ORDER BY deg DESC
-                    ),
-                    
-                    SUMMED_POWERS as (SELECT COUNT(*) AS l0, 
-                    SUM(POWER(deg, 1)) AS l1,
-                    SUM(POWER(deg, 2)) AS l2, 
-                    SUM(POWER(deg, 3)) AS l3, 
-                    SUM(POWER(deg, 4)) AS l4, 
-                    SUM(POWER(deg, 5)) AS l5,
-                    SUM(POWER(deg, 6)) AS l6, 
-                    SUM(POWER(deg, 7)) AS l7,
-                    SUM(POWER(deg, 8)) AS l8,
-                    SUM(POWER(deg, 9)) AS l9,
-                    SUM(POWER(deg, 10)) AS l10,
-                    MAX(deg) AS l_inf
-                    FROM DEGREE_SEQUENCE)
-
-                    SELECT {query_id} AS QueryID,
-                    l0 AS l0,
-                    POWER(l1, 1.0/1) AS l1,
-                    POWER(l2, 1.0/2) AS l2,
-                    POWER(l3, 1.0/3) AS l3,
-                    POWER(l4, 1.0/4) AS l4,
-                    POWER(l5, 1.0/5) AS l5,
-                    POWER(l6, 1.0/6) AS l6,
-                    POWER(l7, 1.0/7) AS l7,
-                    POWER(l8, 1.0/8) AS l8,
-                    POWER(l9, 1.0/9) AS l9,
-                    POWER(l10, 1.0/10) AS l10,
-                    l_inf AS l_inf
-                    FROM SUMMED_POWERS"""
-
-        result = con.execute(full_sql).df()
+        result = compute_true_norms_as_df(con, benchmark_query, query_id)
 
         result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
         if not wrote_once:
@@ -418,6 +422,7 @@ def create_tpcds_query_file():
 
     # filtering out all queries that don't have subqueries
     split_sqls = [sql for sql in split_sqls if "WITH" in sql and "GROUP" in sql]
+
     with open("./tpcdsQueries.sql", "w") as f:
         combined_queries = ";\n".join(split_sqls)
         f.write(combined_queries)
@@ -447,20 +452,36 @@ def estimate_tpcds_q1():
                                  compute_p_norms=True,
                                  compute_p_norms_fast=False)
 
+    p_norms[0] = p_norms[1]
+    p_norm_list = [p_norms[p] for p in range(0, 12)]
+    print(p_norm_list)
+
+    updated_query = subquery_sql.replace("SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
+                                         "SELECT DISTINCT sr.sr_customer_sk, sr.sr_store_sk as jc"
+                                         # "SELECT DISTINCT sr.sr_customer_sk as jc, sr.sr_store_sk"
+                                         )
+    con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
+
+    true_norms_df = compute_true_norms_as_df(con, updated_query)
+
+    true_norms_dict = {p: true_norms_df.at[0, "l" + str(p)] for p in range(0, 11)}
+    true_norms_dict[11] = true_norms_df.at[0, "l_inf"]
+    print(true_norms_dict)
+    # true_norms_list = [[true_norms_dict[p] for p in range(0, 12)]]
+    for p in range(0, 12):
+        print(f"overestimation for l{p}:", p_norms[p] / true_norms_dict[p])
     # rebuilding statistics without group bys, as Lpbound expects the regular "norms" table instead of "norms groupby" table if the join graph doesn't have the group by attribute
     # config.enable_groupby = False
     # build_lpbound_statistics(config)
 
     # TODO currently turning the main query into a group by, too, to solve the issue in an easier way
     # TODO revert to that? Both approaches produce the same estimate here, as everything is a primary key anyway...
-    main_query_sql = f"""SELECT DISTINCT(ctr1.ctr_customer_sk)
+    main_query_sql = f"""SELECT DISTINCT (ctr1.ctr_customer_sk)
                     FROM customer_total_return ctr1, customer c, store s
                     WHERE ctr1.ctr_customer_sk = c.c_customer_sk
                         AND s.s_store_sk = ctr1.ctr_store_sk
-                        -- AND s.s_state = 'SD'
-                    """
+                        AND s.s_state = 'TN' """
 
-    p_norm_list = [p_norms[1]] + [p_norms[p] for p in range(1, 12)]
     injected_norms = {("CTR1", "CTR_CUSTOMER_SK"): p_norm_list, ("CTR1", "CTR_STORE_SK"): p_norm_list}
     # fetching statistics with the estimated norms getting used in the process already to not mess up e.g.
     # the prefix trick by loading to small values from the fake tables
@@ -481,7 +502,6 @@ def estimate_tpcds_q1():
                              verbose=True, compute_p_norms=False, compute_p_norms_fast=False)
     print("estimated card", card_est)
 
-    con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
     subquery_sql_with_renamed_col = subquery_sql.replace(
         "SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
         "SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk")
