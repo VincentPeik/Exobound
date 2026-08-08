@@ -6,6 +6,7 @@ from lpbound.config.lpbound_config import LpBoundConfig
 from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
 from lpbound.acyclic.stat_generator.main import create_lpbound_statistics
 from lpbound.solver.main import run_solver
+from lpbound.utils.types import AliasColPair
 
 
 def _add_count_to_distinct(sql_query: str) -> str:
@@ -31,6 +32,7 @@ def estimate(
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
         timer = None,
+        var_to_compute_norms_for: AliasColPair | None = None
 ) -> tuple[float, dict[int, float]]:
     # handle groupby queries
     query_sql = input_query_sql
@@ -44,7 +46,7 @@ def estimate(
     #     # replace the DISTINCT(...) with COUNT(DISTINCT(...))
     #     query_sql = _add_count_to_distinct(query_sql)
 
-    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config)
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config, var_to_compute_norms_for=var_to_compute_norms_for)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(
@@ -58,6 +60,7 @@ def estimate(
         compute_p_norms=compute_p_norms,
         compute_p_norms_fast=compute_p_norms_fast,
         timer=timer,
+        var_to_compute_norms_for=var_to_compute_norms_for,
     )
 
     return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and

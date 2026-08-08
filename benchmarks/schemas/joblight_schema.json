@@ -52,7 +52,7 @@
     }
   },
   "join_variables": {
-    "TITLE": ["ID"],
+    "TITLE": ["ID", "PRODUCTION_YEAR", "KIND_ID"],
     "CAST_INFO": ["MOVIE_ID"],
     "MOVIE_COMPANIES": ["MOVIE_ID"],
     "MOVIE_INFO_IDX": ["MOVIE_ID"],

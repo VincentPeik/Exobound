@@ -11,11 +11,11 @@ from lpbound.acyclic.stat_fetcher.jg_pred_stats import fetch_groupby_domain_size
 from lpbound.acyclic.stat_fetcher.vertex_base_stats import fetch_base_norms
 from lpbound.acyclic.stat_fetcher.vertex_local_pred_stats import compute_predicate_ids
 
-from lpbound.utils.types import DomainSizeStats, Stats
+from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 
 
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
-                               injected_norms: dict[tuple[str, str], list[float]] | None = None) -> tuple[
+                               injected_norms: dict[tuple[str, str], list[float]] | None = None, var_to_compute_norms_for: AliasColPair | None = None) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
@@ -24,6 +24,17 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     con: DuckDBPyConnection = DatabaseManager(schema_data).create_or_load_db(read_only=True)
 
     jg = parse_sql_query_to_join_graph(query, schema_data)
+
+    # TODO remove/relocate/integrate later on
+    if var_to_compute_norms_for:
+        alias, column = var_to_compute_norms_for
+        # needs upper case column names here (probably?)
+        column = column.upper()
+        var_to_compute_norms_for = (alias, column)
+        new_fake_pool_id = max(jg.join_pool_map.values()) + 1
+        jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
+        jg.join_pool_alias_map[alias].append(new_fake_pool_id)  # TODO check if this is needed
+        jg.vertices[alias].join_columns.add(column)
 
     # Use the standalone fetch_statistics function
     statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)
@@ -56,10 +67,6 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
 
     # 2. Fetch predicate norms for each join column
     statistics: dict[tuple[str, str], list[float]] = fetch_predicate_norms(con, join_graph, max_p)
-
-    # TODO what about predicates on the groupby table? -> probably not much, maybe predicate pushdown.
-    #  Rn just fetching the injected norms in fetch_predicate_norms if there are predicates
-    #  but gets the same norms as fetch_base_norms. Likely not ideal...
 
     # 3. Compute join pool domain sizes
     compute_join_pool_domain_sizes(con, join_graph, statistics, injected_norms)

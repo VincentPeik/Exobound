@@ -476,7 +476,7 @@
         },
         "CUSTOMER_TOTAL_RETURN" : {"CTR_CUSTOMER_SK": "int", "CTR_STORE_SK": "int"}
     },
-    "join_variables": {"STORE_RETURNS" : ["SR_RETURNED_DATE_SK", "SR_CUSTOMER_SK"],
+    "join_variables": {"STORE_RETURNS" : ["SR_RETURNED_DATE_SK", "SR_CUSTOMER_SK", "SR_CUSTOMER_SK", "SR_STORE_SK"],
         "DATE_DIM" : ["D_DATE_SK"],
         "CUSTOMER_TOTAL_RETURN" : ["CTR_CUSTOMER_SK", "CTR_STORE_SK"],
         "CUSTOMER": ["C_CUSTOMER_SK"],

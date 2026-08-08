@@ -10,7 +10,7 @@ def generate_combinations(i: int, objective_entropy_variables: list[str]):
 
 
 def create_and_get_lp_variables(
-        solver: pywraplp.Solver, join_pool_ids: set[int], aliases: list[str], verbose: bool = False
+        solver: pywraplp.Solver, join_pool_ids: set[int], aliases: list[str], verbose: bool = False, additional_base_vars : list[str] = None,
 ) -> tuple[dict[str, pywraplp.Variable], str, list[list[str]]]:
     """
     join_pools: list of join pools; we actually just need their ids
@@ -31,6 +31,10 @@ def create_and_get_lp_variables(
     # create the variables for the aliases
     for alias in aliases:
         base_variables.append(f"0{alias}")
+
+    if additional_base_vars:
+        for var in additional_base_vars:
+            base_variables.append(var)
 
     objective_entropy_variables = sorted_set(base_variables)
     objective_entropy = entropy(objective_entropy_variables)

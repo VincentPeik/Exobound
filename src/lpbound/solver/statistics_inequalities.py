@@ -27,7 +27,9 @@ def add_statistics_inequalities(
         alias_star_entropy = entropy([str(pool_id) for pool_id in alias_pool_ids] + [f"0{alias}"])
         join_variable_entropy = str(pool_id)
 
-        # print(f"alias_star_entropy: {alias_star_entropy}, join_variable_entropy: {join_variable_entropy}")
+        if verbose:
+            print("")
+            print(f"alias_star_entropy: {alias_star_entropy}, join_variable_entropy: {join_variable_entropy}")
 
         for p, norm in enumerate(norms):
             if p == 0:  # skip l0 norm
