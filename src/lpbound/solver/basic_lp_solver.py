@@ -41,7 +41,9 @@ def run_base_lp_solver(
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
 
-    if var_to_compute_norms_for:
+    # TODO check if removeing completly is fine
+    use_split_vars = False
+    if var_to_compute_norms_for and use_split_vars:
         alias, column_name = var_to_compute_norms_for
         shorted_column_name = column_name[:3]
         full_table_var = f"0{alias}"
@@ -60,7 +62,7 @@ def run_base_lp_solver(
         additional_base_vars=additional_base_vars
     )
 
-    if var_to_compute_norms_for:
+    if var_to_compute_norms_for and use_split_vars:
         # TODO revisit
         #  adding a constraint that 0T is the same as 0T-wo-py u 0Tpy, i.e. the two split halves together
         constraint = lp_variables[full_table_var] == lp_variables[entropy([target_var, remaining_table_var])]
@@ -131,8 +133,10 @@ def run_base_lp_solver(
 
             # TODO make function argument or similar
             if var_to_compute_norms_for:
-                var_to_compute_norms_for = target_var # TODO idk if we need that entire split even...
-                # var_to_compute_norms_for = str(max(join_pool_ids))
+                if use_split_vars:
+                    var_to_compute_norms_for = target_var # TODO idk if we need that entire split even...
+                else:
+                    var_to_compute_norms_for = str(max(join_pool_ids))
 
             else:  # TODO revert
                 var_to_compute_norms_for = str(join_id)
@@ -170,6 +174,7 @@ def run_base_lp_solver(
                         lp_object = solver.ExportModelAsLpFormat(False)
                         lp_string = str(lp_object)  # Convert SwigPyObject to string
                         f.write(lp_string)
+            # TODO can add domain size statistics as well?
 
     solver.Maximize(lp_variables[objective_entropy])
 
@@ -216,7 +221,7 @@ def run_base_lp_solver(
         for join_id in join_pool_ids:
             # TODO make function argument or similar
             if var_to_compute_norms_for:
-                var_to_compute_norms_for = target_var
+                var_to_compute_norms_for = str(max(join_pool_ids))
             else:
                 var_to_compute_norms_for = str(join_id)
 
@@ -233,8 +238,8 @@ def run_base_lp_solver(
             time_after = time.perf_counter()
             timer.add_time(time_after - time_before)
 
-    if var_to_compute_norms_for: #todo remove debug
-        print(lp_variables[var_to_compute_norms_for].solution_value())
+    if var_to_compute_norms_for and verbose:
+        print(f"value of new pool({var_to_compute_norms_for}): {lp_variables[var_to_compute_norms_for].solution_value()}")
 
     if compute_p_norms or compute_p_norms_fast:
         return 2 ** solution, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"

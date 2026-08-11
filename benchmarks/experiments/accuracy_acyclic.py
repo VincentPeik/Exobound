@@ -289,25 +289,25 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute
 
         # TODO find shared join-pool variable(s) in a more structured/general matter...
         #  maybe can use the join_pool_map keys() Though also not that important issue...
-        if join_column is None:
+        if column_to_compute_norms_for is None:
             if benchmark == "joblight":
-                join_column = "t.id"  # all joblight queries join on t.id
+                column_to_compute_norms_for = "t.id"  # all joblight queries join on t.id
             elif benchmark == "tpcds":
-                join_column = "d.d_date_sk"
+                column_to_compute_norms_for = "d.d_date_sk"
             else:
                 assert False  # TODO maybe raise error here...
 
         # setting an additional output column to reference when building the degree sequences
         benchmark_query = benchmark_query.replace("SELECT *",
-                                                  "SELECT " + join_column + " as jc, *")  # TODO also get this to work with "select distinct"
+                                                  "SELECT " + column_to_compute_norms_for + " as jc, *")  # TODO also get this to work with "select distinct"
         if "DISTINCT" in benchmark_query or "distinct" in benchmark_query:
             select_clause, remaining_sql = benchmark_query.split("FROM")[0], benchmark_query.split("FROM")[1]
             # removing tuple parentheses from  "select distinct (...)"
             select_clause = select_clause.replace("(", "")
             select_clause = select_clause.replace(")", "")
-            if "." in join_column:
-                join_column = join_column.split(".")[1]
-            select_clause = select_clause.replace(join_column, join_column + " as jc")
+            if "." in column_to_compute_norms_for:
+                column_to_compute_norms_for = column_to_compute_norms_for.split(".")[1]
+            select_clause = select_clause.replace(column_to_compute_norms_for, column_to_compute_norms_for + " as jc")
             benchmark_query = select_clause + "FROM" + remaining_sql
         # TODO join_column should here be the group by column
         # TODO currently manually setting the group by vars name with " as jc"
@@ -485,19 +485,21 @@ def estimate_tpcds_q1():
                                      dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
                                      compute_p_norms=True, compute_p_norms_fast=False,
                                      var_to_compute_norms_for=var_to_compute_norms_for)
-        p_norms[0] = p_norms[1] # TODO check if we can do it like this, probably not. Could just reuse the domain size from the subquery, though
+        if 0 not in p_norms:
+            p_norms[0] = p_norms[
+                1]  # TODO check if we can do it like this, probably not for the case of multiple group by variables. Could really just reuse the domain size from the subquery, though
         p_norm_list = [p_norms[p] for p in range(0, 12)]
         print(p_norm_list)
         if var_to_compute_norms_for[1] == "sr_customer_sk":
             var_to_inject = ("CTR1", "CTR_CUSTOMER_SK")
-        else: # ar_to_compute_norms_for[1] == "sr_store_sk":
+        else:  # ar_to_compute_norms_for[1] == "sr_store_sk":
             var_to_inject = ("CTR1", "CTR_STORE_SK")
         injected_norms[var_to_inject] = p_norm_list
 
     updated_query = subquery_sql.replace("SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
                                          "SELECT DISTINCT sr.sr_customer_sk, sr.sr_store_sk as jc"
                                          # "SELECT DISTINCT sr.sr_customer_sk as jc, sr.sr_store_sk"
-                                         )
+                                         )  # TODO double check here
     con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
 
     true_norms_df = compute_true_norms_as_df(con, updated_query)
@@ -506,7 +508,7 @@ def estimate_tpcds_q1():
     print(true_norms_dict)
     # true_norms_list = [[true_norms_dict[p] for p in range(0, 12)]]
     for p in range(0, 12):
-        print(f"overestimation for l{p}:", p_norms[p] / true_norms_dict[p])
+        print(f"overestimation for l{p}:", injected_norms[("CTR1", "CTR_STORE_SK")][p] / true_norms_dict[p])
     # rebuilding statistics without group bys, as Lpbound expects the regular "norms" table instead of "norms groupby" table if the join graph doesn't have the group by attribute
     # config.enable_groupby = False
     # build_lpbound_statistics(config)
@@ -526,21 +528,18 @@ def estimate_tpcds_q1():
     # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality)
     # domain size statistics should be support size or l0 norm.
     # TODO also integrate that into stats fetching with injected norms
+    # TODO should use l0 here in case there is a better estimate later on. On the other hand, should also make it clear that currently l0 is the same as l1
     domain_size_statistics["CTR1"] = ceil(p_norms[1])
-
-    card_est, _ = run_solver(jg,
-                             statistics,
-                             domain_size_statistics,
-                             method="base",
-                             demo_mode=False,
-                             dump_lp_program_file=dump_lp_program_path + "main_query.lp",
-                             verbose=True, compute_p_norms=False, compute_p_norms_fast=False)
+    card_est, _ = run_solver(jg, statistics, domain_size_statistics, method="base", demo_mode=False,
+                             dump_lp_program_file=dump_lp_program_path + "main_query.lp", verbose=True,
+                             compute_p_norms=False, compute_p_norms_fast=False)
     print("estimated card", card_est)
 
     subquery_sql_with_renamed_col = subquery_sql.replace(
         "SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
         "SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk")
     main_query_sql = main_query_sql.replace("customer_total_return", "customer_total_return_new")
+    main_query_sql = main_query_sql.replace("SELECT DISTINCT (", "SELECT COUNT (DISTINCT ") # replaces distinct (...) with count ( distinct ...)
     combined_query = f"""WITH customer_total_return_new AS
          ({subquery_sql_with_renamed_col})
          {main_query_sql}"""
@@ -550,10 +549,8 @@ def estimate_tpcds_q1():
 
 
 if __name__ == "__main__":
-    run_tpcds_q1 = True
-    if run_tpcds_q1:
-        estimate_tpcds_q1()
-        exit()
+    #estimate_tpcds_q1()
+    #exit()
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
     benchmarks_to_use = [
@@ -566,12 +563,11 @@ if __name__ == "__main__":
             workload_file = None
 
         build_benchmarks(benchmark)
-        var_to_compute_norms_for = ("SR", "sr_store_sk")  # ("T", "production_year")
+        var_to_compute_norms_for = ("SR", "sr_customer_sk")  # ("SR","sr_returned_date_sk")  # ("T", "production_year")
         estimation_benchmarks(benchmark, workload_file, var_to_compute_norms_for)
         # TODO adjust these 2 functions to actually work with different benchmarks, too
         if benchmark == "joblight" or benchmark == "tpcds":
-            compute_outputs_true_lp_norms(benchmark, var_to_compute_norms_for[1])  # production_year
+            compute_outputs_true_lp_norms(benchmark, var_to_compute_norms_for[1])
             compare_true_and_estimated_p_norms(benchmark)
 
-    # TODO maybe add another plotting function that just plots true and estimated norms (would be more useful for when working with a single query)
     # TODO compare against self join solution

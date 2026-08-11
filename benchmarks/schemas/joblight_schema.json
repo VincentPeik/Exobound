@@ -52,7 +52,7 @@
     }
   },
   "join_variables": {
-    "TITLE": ["ID", "PRODUCTION_YEAR", "KIND_ID"],
+    "TITLE": ["ID", "PRODUCTION_YEAR", "KIND_ID", "TITLE"],
     "CAST_INFO": ["MOVIE_ID"],
     "MOVIE_COMPANIES": ["MOVIE_ID"],
     "MOVIE_INFO_IDX": ["MOVIE_ID"],
@@ -67,7 +67,10 @@
       ["PRODUCTION_YEAR"],
       ["KIND_ID"],
       ["SEASON_NR"],
-      ["EPISODE_OF_ID"]
+      ["EPISODE_OF_ID"],
+      ["TITLE"],
+      ["PHONETIC_CODE"],
+      ["TITLE", "KIND_ID"]
     ],
     "MOVIE_KEYWORD": [["*"], ["KEYWORD_ID"]],
     "CAST_INFO": [
