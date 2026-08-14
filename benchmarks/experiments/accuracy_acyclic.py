@@ -201,7 +201,7 @@ def build_benchmarks(benchmark):
     #    "joblight"  # , "jobrange", "jobjoin",
     #    # "sqlstorm_job"
     # ]:
-    enable_groupby = True if benchmark == "tpcds" else False
+    enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
     lpbound_config = LpBoundConfig(
         benchmark_name=benchmark,
         num_mcvs=5000,
@@ -217,7 +217,7 @@ def estimation_benchmarks(benchmark, workload_file=None, var_to_compute_norms_fo
     #    "joblight"  # , "jobrange", "jobjoin",
     # "sqlstorm_job"
     # ]:
-    enable_groupby = True if benchmark == "tpcds" else False
+    enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
     config = LpBoundConfig(
         benchmark_name=benchmark,
         p_max=10,
@@ -269,15 +269,16 @@ def compute_true_norms_as_df(con, benchmark_query, query_id=1):
     return con.execute(full_sql).df()
 
 
-def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute_norms_for: str | None = None):
+def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute_norms_for: str | None = None,
+                                  workload_file=None):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=False)
 
     wrote_once = False
-
-    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    if workload_file == None:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
     # read the query from the workload file
     with open(workload_file, "r") as f:
         queries = f.readlines()
@@ -299,18 +300,20 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute
 
         # setting an additional output column to reference when building the degree sequences
         benchmark_query = benchmark_query.replace("SELECT *",
-                                                  "SELECT " + column_to_compute_norms_for + " as jc, *")  # TODO also get this to work with "select distinct"
+                                                  "SELECT " + column_to_compute_norms_for + " as jc, *")
         if "DISTINCT" in benchmark_query or "distinct" in benchmark_query:
             select_clause, remaining_sql = benchmark_query.split("FROM")[0], benchmark_query.split("FROM")[1]
             # removing tuple parentheses from  "select distinct (...)"
-            select_clause = select_clause.replace("(", "")
-            select_clause = select_clause.replace(")", "")
+            select_clause = select_clause.replace("(", " ")
+            select_clause = select_clause.replace(")", " ")
             if "." in column_to_compute_norms_for:
                 column_to_compute_norms_for = column_to_compute_norms_for.split(".")[1]
             select_clause = select_clause.replace(column_to_compute_norms_for, column_to_compute_norms_for + " as jc")
+            # TODO also add it in if it isn't even one of the group by vars??
+            #  kind of changes semantic meaning/result of the query... not good
+            if column_to_compute_norms_for not in select_clause:
+                select_clause += f" , {column_to_compute_norms_for} as jc "
             benchmark_query = select_clause + "FROM" + remaining_sql
-        # TODO join_column should here be the group by column
-        # TODO currently manually setting the group by vars name with " as jc"
 
         benchmark_query = benchmark_query.replace(";", "")
 
@@ -324,8 +327,8 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute
             result.to_csv(result_path, index=False, mode="a", header=False)
 
 
-def compare_true_and_estimated_p_norms(benchmark="joblight"):
-    # compares estimated lp norms with true lp norms
+def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False):
+    # loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
@@ -367,20 +370,24 @@ def compare_true_and_estimated_p_norms(benchmark="joblight"):
             diff = estimated_norm_looser_bounds - estimated_norm
 
             if overestimation_quotient_looser_bounds <= 1 or overestimation_quotient <= 1:
+
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
                 print("true:  ", true_norm)
                 print("estimated: ", estimated_norm)
                 print("loose estimate ", estimated_norm_looser_bounds)
                 print("difference: ", diff)
                 print("")
-                # assert False
+                if p == 1:
+                    print(query_id)
+                    # assert False
 
     plt.figure()
     for query_id in overestimation_dict.keys():
         plt.scatter([str(p) for p in p_values], [overestimation_dict[query_id][p] for p in p_values], color="red", )
         # label="using multiple LPs")
-        plt.scatter([str(p) for p in p_values], [overestimation_dict_looser_bounds[query_id][p] for p in p_values],
-                    color="blue", )  # label="reusing og LP solution variables")
+        if plot_loose_bounds:
+            plt.scatter([str(p) for p in p_values], [overestimation_dict_looser_bounds[query_id][p] for p in p_values],
+                        color="blue", )  # label="reusing og LP solution variables")
         # plt.scatter(p_values, [true_norms_dict["l" + str(p)][query_id - 1] for p in p_values], label=str(query_id) + "_true")
         # plt.scatter(p_values, [estimated_norms_dict["l" + str(p)][query_id - 1] for p in p_values],
         #           label=str(query_id) + "_estimated")
@@ -396,11 +403,11 @@ def compare_true_and_estimated_p_norms(benchmark="joblight"):
 
     plt.boxplot([[overestimation_dict[query_id][p] for query_id in overestimation_dict.keys()] for p in p_values],
                 label="using multiple LPs", positions=positions_A, widths=0.25)
-    plt.boxplot(
-        [[overestimation_dict_looser_bounds[query_id][p] for query_id in overestimation_dict_looser_bounds.keys()] for p
-         in p_values],
-        label="reusing og LP solution variables", positions=positions_B, widths=0.25,
-        boxprops=dict(color="red"))
+    if plot_loose_bounds:
+        plt.boxplot(
+            [[overestimation_dict_looser_bounds[query_id][p] for query_id in overestimation_dict_looser_bounds.keys()]
+             for p in p_values], label="reusing og LP solution variables", positions=positions_B, widths=0.25,
+            boxprops=dict(color="red"))
 
     plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
     plt.yscale('log')
@@ -411,9 +418,6 @@ def compare_true_and_estimated_p_norms(benchmark="joblight"):
     plt.figure()
 
     for i in row_numbers:
-        true_norm = true_norms_dict["l" + str(p)][i]
-        estimated_norm = estimated_norms_dict["l" + str(p)][i]
-
         plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], color="red",
                     label="true norm")
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
@@ -445,9 +449,9 @@ def create_tpcds_query_file():
         text = f.read()
         all_sqls = " ".join(text.split())
         split_sqls = all_sqls.split(";")
-        split_sqls[0] = split_sqls[0].removeprefix("query \"")
+        split_sqls[0] = split_sqls[0].removeprefix('query "')
         for i in range(len(split_sqls)):
-            split_sqls[i] = split_sqls[i].removeprefix(" \" \"")
+            split_sqls[i] = split_sqls[i].removeprefix(' " "')
             split_sqls[i] = split_sqls[i].strip()
 
     if split_sqls[-1] == "\"":
@@ -492,7 +496,7 @@ def estimate_tpcds_q1():
         print(p_norm_list)
         if var_to_compute_norms_for[1] == "sr_customer_sk":
             var_to_inject = ("CTR1", "CTR_CUSTOMER_SK")
-        else:  # ar_to_compute_norms_for[1] == "sr_store_sk":
+        else:  # var_to_compute_norms_for[1] == "sr_store_sk":
             var_to_inject = ("CTR1", "CTR_STORE_SK")
         injected_norms[var_to_inject] = p_norm_list
 
@@ -509,6 +513,7 @@ def estimate_tpcds_q1():
     # true_norms_list = [[true_norms_dict[p] for p in range(0, 12)]]
     for p in range(0, 12):
         print(f"overestimation for l{p}:", injected_norms[("CTR1", "CTR_STORE_SK")][p] / true_norms_dict[p])
+
     # rebuilding statistics without group bys, as Lpbound expects the regular "norms" table instead of "norms groupby" table if the join graph doesn't have the group by attribute
     # config.enable_groupby = False
     # build_lpbound_statistics(config)
@@ -521,7 +526,7 @@ def estimate_tpcds_q1():
                         AND s.s_state = 'TN' """
 
     # fetching statistics with the estimated norms getting used in the process already to not mess up e.g.
-    # the prefix trick by loading to small values from the fake tables
+    # the prefix trick by loading too small values from the fake tables
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query_sql, config, injected_norms)
 
     # Can't generate l0 norm for subquery
@@ -530,6 +535,7 @@ def estimate_tpcds_q1():
     # TODO also integrate that into stats fetching with injected norms
     # TODO should use l0 here in case there is a better estimate later on. On the other hand, should also make it clear that currently l0 is the same as l1
     domain_size_statistics["CTR1"] = ceil(p_norms[1])
+
     card_est, _ = run_solver(jg, statistics, domain_size_statistics, method="base", demo_mode=False,
                              dump_lp_program_file=dump_lp_program_path + "main_query.lp", verbose=True,
                              compute_p_norms=False, compute_p_norms_fast=False)
@@ -539,7 +545,8 @@ def estimate_tpcds_q1():
         "SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
         "SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk")
     main_query_sql = main_query_sql.replace("customer_total_return", "customer_total_return_new")
-    main_query_sql = main_query_sql.replace("SELECT DISTINCT (", "SELECT COUNT (DISTINCT ") # replaces distinct (...) with count ( distinct ...)
+    main_query_sql = main_query_sql.replace("SELECT DISTINCT (",
+                                            "SELECT COUNT (DISTINCT ")  # replaces 'distinct (...)' with 'count ( distinct ...)'
     combined_query = f"""WITH customer_total_return_new AS
          ({subquery_sql_with_renamed_col})
          {main_query_sql}"""
@@ -549,25 +556,29 @@ def estimate_tpcds_q1():
 
 
 if __name__ == "__main__":
-    #estimate_tpcds_q1()
-    #exit()
+    # estimate_tpcds_q1()
+    # exit()
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
     benchmarks_to_use = [
-        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
+        "job_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
+
     for benchmark in benchmarks_to_use:
         if benchmark == "job_gby":
+            benchmark = "joblight"
+            variant = "small"  # "small", "mixed", "large"
+            workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             # \\wsl$\Ubuntu\home\vincent\LpBound\benchmarks\workloads\joblight_gby\joblight_groupby_small.sql
-            workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
+            # workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
         else:
             workload_file = None
 
         build_benchmarks(benchmark)
-        var_to_compute_norms_for = ("SR", "sr_customer_sk")  # ("SR","sr_returned_date_sk")  # ("T", "production_year")
+        var_to_compute_norms_for = ("T",
+                                    "production_year")  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
         estimation_benchmarks(benchmark, workload_file, var_to_compute_norms_for)
-        # TODO adjust these 2 functions to actually work with different benchmarks, too
-        if benchmark == "joblight" or benchmark == "tpcds":
-            compute_outputs_true_lp_norms(benchmark, var_to_compute_norms_for[1])
-            compare_true_and_estimated_p_norms(benchmark)
+        # if benchmark == "joblight" or benchmark == "tpcds": # TODO should work for all now
+        compute_outputs_true_lp_norms(benchmark, var_to_compute_norms_for[1], workload_file)
+        compare_true_and_estimated_p_norms(benchmark)
 
     # TODO compare against self join solution

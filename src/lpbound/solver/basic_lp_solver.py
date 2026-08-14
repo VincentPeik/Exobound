@@ -16,9 +16,6 @@ from lpbound.solver.statistics_inequalities import (
 from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 import time
 
-from lpbound.solver.solver_utils import entropy
-
-
 def run_base_lp_solver(
         join_pool_map: dict[AliasColPair, int],
         join_pool_alias_map: dict[str, list[int]],
@@ -34,49 +31,16 @@ def run_base_lp_solver(
         overwrite_p=None,
         var_to_compute_norms_for: AliasColPair | None = None
 ) -> tuple[float, dict[int, float]]:
-    # TODO make function argument
-    #if "SR" in aliases:  # to differenciate if we are in the subquery or main query of TPCDS Q1
-    #    var_to_compute_norms_for = ("SR", "sr_customer_sk")  # ("T", "kind_id")  # production_year or kind_id
-
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
-
-    # TODO check if removeing completly is fine
-    use_split_vars = False
-    if var_to_compute_norms_for and use_split_vars:
-        alias, column_name = var_to_compute_norms_for
-        shorted_column_name = column_name[:3]
-        full_table_var = f"0{alias}"
-        target_var = f"0{alias}{shorted_column_name}"
-        remaining_table_var = f"0{alias}wo{shorted_column_name}"
-        additional_base_vars = [target_var, remaining_table_var]
-    else:
-        additional_base_vars = None
 
     # add constraints
     lp_variables, objective_entropy, entropy_variables_combinations = create_and_get_lp_variables(
         solver,
         set(join_pool_map.values()),
         aliases,
-        verbose=False,
-        additional_base_vars=additional_base_vars
+        verbose=False
     )
-
-    if var_to_compute_norms_for and use_split_vars:
-        # TODO revisit
-        #  adding a constraint that 0T is the same as 0T-wo-py u 0Tpy, i.e. the two split halves together
-        constraint = lp_variables[full_table_var] == lp_variables[entropy([target_var, remaining_table_var])]
-        constraint_id = "Split continuity constraint"  # . The two halves of T together should have the same entropy as T (behave exactly as T)"
-        solver.Add(constraint, constraint_id)
-        # Adding other logical base axioms
-        # T u T.xyz == T
-        constraint = lp_variables[entropy([full_table_var, remaining_table_var])] == lp_variables[full_table_var]
-        constraint_id = "logical equivalence: T u T.xyz == T"
-        solver.Add(constraint, constraint_id)
-        # T u T.a == T
-        constraint = lp_variables[entropy([full_table_var, target_var])] == lp_variables[full_table_var]
-        constraint_id = "logical equivalence: T u T.a == T"
-        solver.Add(constraint, constraint_id)
 
     add_basic_shannon_monotonicity_inequalities(
         solver,
@@ -90,9 +54,8 @@ def run_base_lp_solver(
         entropy_variables_combinations,
         verbose=False,
     )
-
-    # TODO need to add the statistics for the group by column to the statistics dictionary, too
-    print(statistics_dict)
+    if verbose:
+        print(statistics_dict)
     # add statistics inequalities
     add_statistics_inequalities(
         solver,
@@ -100,7 +63,7 @@ def run_base_lp_solver(
         statistics_dict,
         join_pool_map,
         join_pool_alias_map,
-        verbose=True,
+        verbose=verbose, # TODO should be verbose=verbose in general; for debugging maybe verbose=True
     )
 
     if domain_size_statistics:
@@ -112,7 +75,6 @@ def run_base_lp_solver(
         )
         # update the objective entropy to be only the groupby variables
         objective_entropy = get_groupby_objective_entropy(domain_size_statistics)
-        # TODO add join column 2 in there maybe?
 
     if verbose:
         print("----> objective entropy: ", objective_entropy)
@@ -130,15 +92,12 @@ def run_base_lp_solver(
 
         p_norms = {}  # TODO should be a dict[dict[int|str],float], i.e.: join_id -> p -> norm. currently just p -> norm
         for join_id in join_pool_ids:
+            # TODO compute norms for another type of set instead of join_pool_ids, like either the group_by vars or the number of added pools or
+            #  some set passed to the function (tbf the number of added join pools probably also needs to be passed to this function)
 
-            # TODO make function argument or similar
             if var_to_compute_norms_for:
-                if use_split_vars:
-                    var_to_compute_norms_for = target_var # TODO idk if we need that entire split even...
-                else:
-                    var_to_compute_norms_for = str(max(join_pool_ids))
-
-            else:  # TODO revert
+                var_to_compute_norms_for = str(max(join_pool_ids))
+            else:
                 var_to_compute_norms_for = str(join_id)
 
             if overwrite_p:
@@ -219,7 +178,6 @@ def run_base_lp_solver(
         p_norms = {}
         join_pool_ids = set(join_pool_map.values())
         for join_id in join_pool_ids:
-            # TODO make function argument or similar
             if var_to_compute_norms_for:
                 var_to_compute_norms_for = str(max(join_pool_ids))
             else:
@@ -239,7 +197,8 @@ def run_base_lp_solver(
             timer.add_time(time_after - time_before)
 
     if var_to_compute_norms_for and verbose:
-        print(f"value of new pool({var_to_compute_norms_for}): {lp_variables[var_to_compute_norms_for].solution_value()}")
+        print(
+            f"value of new pool({var_to_compute_norms_for}): {lp_variables[var_to_compute_norms_for].solution_value()}")
 
     if compute_p_norms or compute_p_norms_fast:
         return 2 ** solution, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"
