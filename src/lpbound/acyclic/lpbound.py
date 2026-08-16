@@ -29,6 +29,17 @@ def estimate(
         config: LpBoundConfig,
         dump_lp_program_file: str | None = None,
         verbose: bool = False,
+) -> float:
+    card_estimate, _ = estimate_p_norms(input_query_sql, config, dump_lp_program_file=dump_lp_program_file,
+                                        verbose=verbose)
+    return card_estimate
+
+
+def estimate_p_norms(
+        input_query_sql: str,
+        config: LpBoundConfig,
+        dump_lp_program_file: str | None = None,
+        verbose: bool = False,
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
         timer=None,

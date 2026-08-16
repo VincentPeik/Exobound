@@ -23,7 +23,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lpbound.config.benchmark_schema import load_benchmark_schema, BenchmarkSchema
 from lpbound.config.lpbound_config import LpBoundConfig
 from lpbound.config.paths import LpBoundPaths
-from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate
+from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate_p_norms
 
 from benchmarks.approaches.postgres.postgres import DatabaseConnection, get_dbConn
 from benchmarks.approaches.duckdb_helper.duckdb_helper import (
@@ -116,7 +116,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
             arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
             # estimation with one of the methods
-            this_estimate, p_norms = estimate(**arguments)
+            this_estimate, p_norms = estimate_p_norms(**arguments)
 
             if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
                 for alias_column_pair in sorted(p_norms.keys()):
@@ -252,7 +252,7 @@ def estimation_benchmarks(benchmark, verbose=False, workload_file=None, columns_
                           overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for)
 
 
-def compute_true_norms_as_df(con, benchmark_query, query_id=1):
+def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
     full_sql = f"""WITH OUTPUT_TABLE as ({benchmark_query}), 
                 DEGREE_SEQUENCE AS (SELECT jc, COUNT(*) AS deg 
                 FROM OUTPUT_TABLE
@@ -294,7 +294,8 @@ def compute_true_norms_as_df(con, benchmark_query, query_id=1):
     return con.execute(full_sql).df()
 
 
-def compute_outputs_true_lp_norms(benchmark: str = "joblight", overwrite_columns_to_compute_norms_for: str | None = None,
+def compute_outputs_true_lp_norms(benchmark: str = "joblight",
+                                  overwrite_columns_to_compute_norms_for: str | None = None,
                                   workload_file=None, schema_data: BenchmarkSchema = None):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
@@ -524,10 +525,10 @@ def estimate_tpcds_q1():
     # statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery_sql, config)
 
     columns_to_compute_norms_for = [("SR", "sr_customer_sk"), ("SR", "sr_store_sk")]
-    card_est, p_norms = estimate(input_query_sql=subquery_sql, config=config,
-                                 dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
-                                 compute_p_norms=True, compute_p_norms_fast=False,
-                                 columns_to_compute_norms_for=columns_to_compute_norms_for)
+    card_est, p_norms = estimate_p_norms(input_query_sql=subquery_sql, config=config,
+                                         dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
+                                         compute_p_norms=True, compute_p_norms_fast=False,
+                                         columns_to_compute_norms_for=columns_to_compute_norms_for)
 
     injected_norms = {}
 
@@ -621,14 +622,16 @@ if __name__ == "__main__":
 
         build_benchmarks(benchmark, enable_groupby)
         # for non group by benchmarks still need to manually add
-        #columns_to_compute_norms_for = [("T", "production_year"), ("T","kind_id")]  # [("T", "production_year"), ("T","kind_id")]  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
+        # columns_to_compute_norms_for = [("T", "production_year"), ("T","kind_id")]  # [("T", "production_year"), ("T","kind_id")]  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
         columns_to_compute_norms_for = None
-        estimation_benchmarks(benchmark, verbose=False, workload_file=workload_file, groupby=enable_groupby, columns_to_compute_norms_for=columns_to_compute_norms_for)
+        estimation_benchmarks(benchmark, verbose=False, workload_file=workload_file, groupby=enable_groupby,
+                              columns_to_compute_norms_for=columns_to_compute_norms_for)
 
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
             schema_data: BenchmarkSchema = json.load(f)
 
-        compute_outputs_true_lp_norms(benchmark, overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for, workload_file=workload_file,
+        compute_outputs_true_lp_norms(benchmark, overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                      workload_file=workload_file,
                                       schema_data=schema_data, )
         compare_true_and_estimated_p_norms(benchmark)
 
