@@ -16,7 +16,7 @@ def run_solver(
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
         timer=None,
-        var_to_compute_norms_for: AliasColPair | None = None
+        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None
 ):
     join_pool_map = join_graph.join_pool_map
     join_pool_alias_map = join_graph.join_pool_alias_map
@@ -35,7 +35,7 @@ def run_solver(
             # compute_p_norms=compute_p_norms, #TODO implement
         )
     elif method == "base":
-        # TODO enable/disable for basically disabling warm start
+        # makes measuring impact of warm start possible
         disable_warm_start = False
         if compute_p_norms and disable_warm_start:
             p_norms = {}
@@ -53,7 +53,7 @@ def run_solver(
                     compute_p_norms_fast=compute_p_norms_fast,
                     timer=timer,
                     overwrite_p=p,
-                    var_to_compute_norms_for=var_to_compute_norms_for
+                    columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
                 )
                 p_norms[p] = solution
             return p_norms[1], p_norms
@@ -70,7 +70,7 @@ def run_solver(
                         compute_p_norms=compute_p_norms,
                         compute_p_norms_fast=compute_p_norms_fast,
                         timer=timer,
-                        var_to_compute_norms_for=var_to_compute_norms_for
+                        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
                     )
     else:
         raise ValueError(f"Method {method} not supported")

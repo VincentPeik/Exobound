@@ -52,12 +52,12 @@
     }
   },
   "join_variables": {
-    "TITLE": ["ID", "PRODUCTION_YEAR", "KIND_ID", "TITLE", "EPISODE_OF_ID"],
-    "CAST_INFO": ["MOVIE_ID"],
-    "MOVIE_COMPANIES": ["MOVIE_ID"],
-    "MOVIE_INFO_IDX": ["MOVIE_ID"],
-    "MOVIE_KEYWORD": ["MOVIE_ID"],
-    "MOVIE_INFO": ["MOVIE_ID"]
+    "TITLE": ["ID", "PRODUCTION_YEAR", "KIND_ID", "SEASON_NR", "TITLE", "EPISODE_OF_ID", "PHONETIC_CODE"],
+    "CAST_INFO": ["MOVIE_ID", "ROLE_ID", "PERSON_ID", "NR_ORDER", "PERSON_ROLE_ID"],
+    "MOVIE_COMPANIES": ["MOVIE_ID", "COMPANY_TYPE_ID"],
+    "MOVIE_INFO_IDX": ["MOVIE_ID", "INFO_TYPE_ID"],
+    "MOVIE_KEYWORD": ["MOVIE_ID", "KEYWORD_ID"],
+    "MOVIE_INFO": ["MOVIE_ID", "INFO_TYPE_ID"]
   },
   "groupby_variables": {
     "MOVIE_COMPANIES": [["*"], ["COMPANY_TYPE_ID"], ["COMPANY_ID"]],

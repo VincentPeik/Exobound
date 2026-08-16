@@ -484,7 +484,7 @@
 
     "equality_predicate_variables": {"DATE_DIM" : ["D_YEAR"], "STORE" : ["S_STATE"]},
     "groupby_variables": {
-        "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["SR_STORE_SK"],["SR_CUSTOMER_SK", "SR_STORE_SK"], ["*"]],
+        "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["SR_STORE_SK"], ["SR_CUSTOMER_SK", "SR_STORE_SK"], ["*"]],
         "CUSTOMER_ADDRESS": [["*"]],
         "CUSTOMER_DEMOGRAPHICS": [["*"]],
         "CALL_CENTER": [["*"]],

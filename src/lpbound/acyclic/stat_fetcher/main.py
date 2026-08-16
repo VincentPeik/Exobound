@@ -15,7 +15,7 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 
 
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
-                               injected_norms: dict[tuple[str, str], list[float]] | None = None, var_to_compute_norms_for: AliasColPair | None = None) -> tuple[
+                               injected_norms: dict[tuple[str, str], list[float]] | None = None, columns_to_compute_norms_for: list[AliasColPair] | None = None, mapping_container : dict[AliasColPair, int] | None | None = None) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
@@ -26,15 +26,18 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     jg = parse_sql_query_to_join_graph(query, schema_data)
 
     # TODO remove/relocate/integrate later on
-    if var_to_compute_norms_for:
-        alias, column = var_to_compute_norms_for
+    if columns_to_compute_norms_for:
+        for pair in columns_to_compute_norms_for:
         # needs upper case column names here (probably?)
-        column = column.upper()
-        var_to_compute_norms_for = (alias, column)
-        new_fake_pool_id = max(jg.join_pool_map.values()) + 1
-        jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
-        jg.join_pool_alias_map[alias].append(new_fake_pool_id)  # TODO check if this is needed
-        jg.vertices[alias].join_columns.add(column)
+            alias = pair[0]
+            column = pair[1].upper()
+            var_to_compute_norms_for = (alias, column)
+            new_fake_pool_id = max(jg.join_pool_map.values()) + 1
+            jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
+            jg.join_pool_alias_map[alias].append(new_fake_pool_id)  # TODO check if this is needed
+            jg.vertices[alias].join_columns.add(column)
+
+            mapping_container[pair] = new_fake_pool_id
 
     # Use the standalone fetch_statistics function
     statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)

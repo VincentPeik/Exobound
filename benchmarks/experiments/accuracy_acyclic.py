@@ -4,10 +4,12 @@ from math import ceil
 
 import numpy as np
 from duckdb import DuckDBPyConnection
+from lpbound.acyclic.join_graph.sql_parser import parse_sql_query_to_join_graph
+from lpbound.utils.types import AliasColPair
 from matplotlib import pyplot as plt
 from tqdm import tqdm
 import sys
-import duckdb  # TODO remove after testing / move duckdb stuff to other .py file
+import duckdb
 import pandas as pd
 
 from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
@@ -38,8 +40,17 @@ class Timer:
         self.total_time += time
 
 
+def extract_groupby_vars_from_sql(sql: str, schema_data: BenchmarkSchema) -> list[AliasColPair]:
+    jg = parse_sql_query_to_join_graph(sql, schema_data)
+    groupby_vars: list[AliasColPair] = []
+    for alias, vertex in jg.vertices.items():
+        for groupby_var in vertex.groupby_vars:
+            groupby_vars.append((alias, groupby_var))
+    return groupby_vars
+
+
 def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload_file=None,
-                          var_to_compute_norms_for=None):
+                          overwrite_columns_to_compute_norms_for=None):
     benchmark = config.benchmark_name
 
     dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/{benchmark}/"
@@ -61,40 +72,32 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         list(range(1, 11 + 1)))}  # the dictionary goes p -> list of p-norms with that specific p
     p_norms_per_p_loose_bound: dict[int | str, list[float]] = {p: [] for p in (
         list(range(1, 11 + 1)))}  # same structure but for the looser estimates that don't run another LP
-    this_query_ids: list[int] = []
+    this_query_ids: list[str] = []
 
     timer_p_norms = Timer()
     timer_p_norms_fast = Timer()
     timer_lpbound = Timer()
 
-    # estimating each p norm with an additional LP
-    args_compute_p_norms = {"input_query_sql": 1,
-                            "config": config,
-                            "dump_lp_program_file": None,
-                            "verbose": verbose,
-                            "compute_p_norms": True,
-                            "compute_p_norms_fast": False,
-                            "timer": timer_p_norms,
-                            "var_to_compute_norms_for": var_to_compute_norms_for}
-
-    # estimating lp norms with a looser bound without resolving LPs for each norm
-    args_fast_compute = {"input_query_sql": 1,
-                         "config": config,
-                         "dump_lp_program_file": None,
-                         "verbose": verbose,
-                         "compute_p_norms": False,
-                         "compute_p_norms_fast": True,
-                         "timer": timer_p_norms_fast,
-                         "var_to_compute_norms_for": var_to_compute_norms_for}
-
     # estimating only the l1 norm, (so base LpBound)
-    args_og_lp_bound = {"input_query_sql": 1,
+    args_og_lp_bound = {"input_query_sql": 1,  # default, will be overwritten
                         "config": config,
-                        "dump_lp_program_file": None,
+                        "dump_lp_program_file": None,  # default, will be overwritten
                         "verbose": verbose,
                         "compute_p_norms": False,
                         "compute_p_norms_fast": False,
                         "timer": timer_lpbound}
+
+    # estimating each p norm with an additional LP
+    args_compute_p_norms = args_og_lp_bound.copy()
+    args_compute_p_norms["compute_p_norms"] = True
+    args_compute_p_norms["compute_p_norms_fast"] = False
+    args_compute_p_norms["timer"] = timer_p_norms
+
+    # estimating lp norms with a looser bound without resolving LPs for each norm
+    args_fast_compute = args_og_lp_bound.copy()
+    args_fast_compute["compute_p_norms"] = False
+    args_fast_compute["compute_p_norms_fast"] = True
+    args_fast_compute["timer"] = timer_p_norms_fast
 
     for arguments in [args_compute_p_norms, args_fast_compute, args_og_lp_bound]:
         for i in tqdm(range(len(query_ids))):
@@ -102,24 +105,37 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
             query_sql = queries[query_id - 1]
 
+            if overwrite_columns_to_compute_norms_for is None and config.enable_groupby:
+                cur_columns = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
+                cur_columns = [(alias, column.lower()) for (alias, column) in cur_columns]
+                arguments["columns_to_compute_norms_for"] = cur_columns
+            else:
+                arguments["columns_to_compute_norms_for"] = overwrite_columns_to_compute_norms_for
+
             arguments["input_query_sql"] = query_sql
             arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
             # estimation with one of the methods
             this_estimate, p_norms = estimate(**arguments)
 
-            # only append once per query id
-            if query_id not in this_query_ids:
-                this_query_ids.append(query_id)
-                estimates.append(this_estimate)
-
             if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
-                for p, norm in p_norms.items():
-                    p_norms_per_p[p].append(norm)
+                for alias_column_pair in sorted(p_norms.keys()):
+
+                    # new query identifier combining id and for which war the norms are computed,
+                    # as there are now multiple sets of p norms being saved per query
+                    query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
+                    this_query_ids.append(query_identifier)
+                    estimates.append(this_estimate)
+
+                    norms = p_norms[alias_column_pair]
+                    for p, norm in norms.items():
+                        p_norms_per_p[p].append(norm)
 
             if arguments["compute_p_norms_fast"]:
-                for p, p_norm_loose_bound in p_norms.items():
-                    p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+                for alias_column_pair in sorted(p_norms.keys()):
+                    norms = p_norms[alias_column_pair]
+                    for p, p_norm_loose_bound in norms.items():
+                        p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
 
     result_dictionary = {
         "QueryID": this_query_ids,
@@ -196,12 +212,16 @@ def estimation_experiment_other_approaches(benchmark: str, approach: str):
     result.to_csv(f"{estimation_result_path}/{approach}_{benchmark}_full_estimations.csv", index=False)
 
 
-def build_benchmarks(benchmark):
+def build_benchmarks(benchmark, groupby: bool | None = None):
     # for benchmark in [  # "stats",
     #    "joblight"  # , "jobrange", "jobjoin",
     #    # "sqlstorm_job"
     # ]:
-    enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
+    if groupby:
+        enable_groupby = groupby
+    else:
+        enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
+
     lpbound_config = LpBoundConfig(
         benchmark_name=benchmark,
         num_mcvs=5000,
@@ -212,19 +232,24 @@ def build_benchmarks(benchmark):
     build_lpbound_statistics(lpbound_config)
 
 
-def estimation_benchmarks(benchmark, workload_file=None, var_to_compute_norms_for=None):
+def estimation_benchmarks(benchmark, verbose=False, workload_file=None, columns_to_compute_norms_for=None,
+                          groupby: bool | None = None):
     # for benchmark in [  # "stats",
     #    "joblight"  # , "jobrange", "jobjoin",
     # "sqlstorm_job"
     # ]:
-    enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
+    if groupby:
+        enable_groupby = groupby
+    else:
+        enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
     config = LpBoundConfig(
         benchmark_name=benchmark,
         p_max=10,
         enable_groupby=enable_groupby,
     )
 
-    estimation_experiment(config, workload_file=workload_file, var_to_compute_norms_for=var_to_compute_norms_for)
+    estimation_experiment(config, verbose=verbose, workload_file=workload_file,
+                          overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for)
 
 
 def compute_true_norms_as_df(con, benchmark_query, query_id=1):
@@ -251,7 +276,7 @@ def compute_true_norms_as_df(con, benchmark_query, query_id=1):
                 MAX(deg) AS l11
                 FROM DEGREE_SEQUENCE)
 
-                SELECT {query_id} AS QueryID,
+                SELECT '{query_id}' AS QueryID,
                 l0 AS l0,
                 POWER(l1, 1.0/1) AS l1,
                 POWER(l2, 1.0/2) AS l2,
@@ -269,8 +294,8 @@ def compute_true_norms_as_df(con, benchmark_query, query_id=1):
     return con.execute(full_sql).df()
 
 
-def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute_norms_for: str | None = None,
-                                  workload_file=None):
+def compute_outputs_true_lp_norms(benchmark: str = "joblight", overwrite_columns_to_compute_norms_for: str | None = None,
+                                  workload_file=None, schema_data: BenchmarkSchema = None):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
@@ -288,43 +313,57 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight", column_to_compute
         query_id = query_ids[i]
         benchmark_query = queries[query_id - 1]
 
-        # TODO find shared join-pool variable(s) in a more structured/general matter...
-        #  maybe can use the join_pool_map keys() Though also not that important issue...
-        if column_to_compute_norms_for is None:
-            if benchmark == "joblight":
-                column_to_compute_norms_for = "t.id"  # all joblight queries join on t.id
-            elif benchmark == "tpcds":
-                column_to_compute_norms_for = "d.d_date_sk"
-            else:
-                assert False  # TODO maybe raise error here...
-
-        # setting an additional output column to reference when building the degree sequences
-        benchmark_query = benchmark_query.replace("SELECT *",
-                                                  "SELECT " + column_to_compute_norms_for + " as jc, *")
-        if "DISTINCT" in benchmark_query or "distinct" in benchmark_query:
-            select_clause, remaining_sql = benchmark_query.split("FROM")[0], benchmark_query.split("FROM")[1]
-            # removing tuple parentheses from  "select distinct (...)"
-            select_clause = select_clause.replace("(", " ")
-            select_clause = select_clause.replace(")", " ")
-            if "." in column_to_compute_norms_for:
-                column_to_compute_norms_for = column_to_compute_norms_for.split(".")[1]
-            select_clause = select_clause.replace(column_to_compute_norms_for, column_to_compute_norms_for + " as jc")
-            # TODO also add it in if it isn't even one of the group by vars??
-            #  kind of changes semantic meaning/result of the query... not good
-            if column_to_compute_norms_for not in select_clause:
-                select_clause += f" , {column_to_compute_norms_for} as jc "
-            benchmark_query = select_clause + "FROM" + remaining_sql
-
-        benchmark_query = benchmark_query.replace(";", "")
-
-        result = compute_true_norms_as_df(con, benchmark_query, query_id)
-
-        result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
-        if not wrote_once:
-            result.to_csv(result_path, index=False, mode="w", header=True)
-            wrote_once = True
+        # TODO potential fall back for non-groupby case, idk...
+        # if column_to_compute_norms_for is None:
+        #    if benchmark == "joblight":
+        #        column_to_compute_norms_for = "t.id"  # all joblight queries join on t.id
+        #    elif benchmark == "tpcds":
+        #        column_to_compute_norms_for = "d.d_date_sk"
+        #    else:
+        #        assert False  # TODO maybe raise error here...
+        if overwrite_columns_to_compute_norms_for is None:
+            cur_columns = extract_groupby_vars_from_sql(benchmark_query, schema_data)
+            cur_columns = [(alias, column.lower()) for (alias, column) in cur_columns]
         else:
-            result.to_csv(result_path, index=False, mode="a", header=False)
+            cur_columns = overwrite_columns_to_compute_norms_for
+
+        for (alias, column) in cur_columns:
+            # resetting query_sql # TODO can probably solve this more easily/elegantly
+            column_to_compute_norms_for = column
+            # setting an additional output column to reference when building the degree sequences
+            modified_benchmark_query = benchmark_query.replace("SELECT *",
+                                                               "SELECT " + column_to_compute_norms_for + " as jc, *")
+            if "DISTINCT" in modified_benchmark_query or "distinct" in modified_benchmark_query:
+                select_clause, remaining_sql = modified_benchmark_query.split("FROM")[0], \
+                    modified_benchmark_query.split("FROM")[1]
+                # removing tuple parentheses from  "select distinct (...)"
+                select_clause = select_clause.replace("(", " ")
+                select_clause = select_clause.replace(")", " ")
+                if "." in column_to_compute_norms_for:
+                    column_to_compute_norms_for = column_to_compute_norms_for.split(".")[1]
+                select_clause = select_clause.replace(column_to_compute_norms_for,
+                                                      column_to_compute_norms_for + " as jc")
+                if column_to_compute_norms_for not in select_clause:
+                    print(f"""{column_to_compute_norms_for} not in query {query_id}: {select_clause}""")
+                    print("")
+                    print(query_id)
+                    print(column_to_compute_norms_for)
+                    # select_clause += f" , {column_to_compute_norms_for} as jc "
+                    assert False
+
+                modified_benchmark_query = select_clause + "FROM" + remaining_sql
+
+            modified_benchmark_query = modified_benchmark_query.replace(";", "")
+
+            query_identifier = f"{query_id}__{alias}__{column}"
+            result = compute_true_norms_as_df(con, modified_benchmark_query, query_identifier)
+
+            result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
+            if not wrote_once:
+                result.to_csv(result_path, index=False, mode="w", header=True)
+                wrote_once = True
+            else:
+                result.to_csv(result_path, index=False, mode="a", header=False)
 
 
 def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False):
@@ -369,7 +408,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
             diff = estimated_norm_looser_bounds - estimated_norm
 
-            if overestimation_quotient_looser_bounds <= 1 or overestimation_quotient <= 1:
+            if overestimation_quotient_looser_bounds < 1 or overestimation_quotient < 1:
 
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
                 print("true:  ", true_norm)
@@ -483,20 +522,26 @@ def estimate_tpcds_q1():
                       WHERE sr.sr_returned_date_sk = d.d_date_sk
                         and d.d_year = 2000"""
     # statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery_sql, config)
+
+    columns_to_compute_norms_for = [("SR", "sr_customer_sk"), ("SR", "sr_store_sk")]
+    card_est, p_norms = estimate(input_query_sql=subquery_sql, config=config,
+                                 dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
+                                 compute_p_norms=True, compute_p_norms_fast=False,
+                                 columns_to_compute_norms_for=columns_to_compute_norms_for)
+
     injected_norms = {}
-    for var_to_compute_norms_for in [("SR", "sr_customer_sk"), ("SR", "sr_store_sk")]:
-        card_est, p_norms = estimate(input_query_sql=subquery_sql, config=config,
-                                     dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
-                                     compute_p_norms=True, compute_p_norms_fast=False,
-                                     var_to_compute_norms_for=var_to_compute_norms_for)
-        if 0 not in p_norms:
-            p_norms[0] = p_norms[
-                1]  # TODO check if we can do it like this, probably not for the case of multiple group by variables. Could really just reuse the domain size from the subquery, though
-        p_norm_list = [p_norms[p] for p in range(0, 12)]
+
+    for alias_col_pair in p_norms.keys():
+        # if there is 1 group by var, p0 == p1, otherwise p0<=p1, so p1 is a valid upper bound.
+        # TODO Could really just reuse the domain size from the subquery, though. Look into that, too
+        #  for multiple group bys it is the product of individual domain sizes, could take the min between that product and l1
+        if 0 not in p_norms[alias_col_pair]:
+            p_norms[alias_col_pair][0] = p_norms[alias_col_pair][1]
+        p_norm_list = [p_norms[alias_col_pair][p] for p in range(0, 12)]
         print(p_norm_list)
-        if var_to_compute_norms_for[1] == "sr_customer_sk":
+        if alias_col_pair[1] == "sr_customer_sk":
             var_to_inject = ("CTR1", "CTR_CUSTOMER_SK")
-        else:  # var_to_compute_norms_for[1] == "sr_store_sk":
+        else:  # alias_col_pair[1] == "sr_store_sk":
             var_to_inject = ("CTR1", "CTR_STORE_SK")
         injected_norms[var_to_inject] = p_norm_list
 
@@ -534,7 +579,7 @@ def estimate_tpcds_q1():
     # domain size statistics should be support size or l0 norm.
     # TODO also integrate that into stats fetching with injected norms
     # TODO should use l0 here in case there is a better estimate later on. On the other hand, should also make it clear that currently l0 is the same as l1
-    domain_size_statistics["CTR1"] = ceil(p_norms[1])
+    domain_size_statistics["CTR1"] = ceil(card_est)
 
     card_est, _ = run_solver(jg, statistics, domain_size_statistics, method="base", demo_mode=False,
                              dump_lp_program_file=dump_lp_program_path + "main_query.lp", verbose=True,
@@ -561,24 +606,30 @@ if __name__ == "__main__":
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
     benchmarks_to_use = [
-        "job_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # my own stitched together version: job_gby
+        "job_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "job_gby"
 
     for benchmark in benchmarks_to_use:
         if benchmark == "job_gby":
             benchmark = "joblight"
             variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
-            # \\wsl$\Ubuntu\home\vincent\LpBound\benchmarks\workloads\joblight_gby\joblight_groupby_small.sql
             # workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
+            enable_groupby = True
         else:
             workload_file = None
+            enable_groupby = None
 
-        build_benchmarks(benchmark)
-        var_to_compute_norms_for = ("T",
-                                    "production_year")  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
-        estimation_benchmarks(benchmark, workload_file, var_to_compute_norms_for)
-        # if benchmark == "joblight" or benchmark == "tpcds": # TODO should work for all now
-        compute_outputs_true_lp_norms(benchmark, var_to_compute_norms_for[1], workload_file)
+        build_benchmarks(benchmark, enable_groupby)
+        # for non group by benchmarks still need to manually add
+        #columns_to_compute_norms_for = [("T", "production_year"), ("T","kind_id")]  # [("T", "production_year"), ("T","kind_id")]  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
+        columns_to_compute_norms_for = None
+        estimation_benchmarks(benchmark, verbose=False, workload_file=workload_file, groupby=enable_groupby, columns_to_compute_norms_for=columns_to_compute_norms_for)
+
+        with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
+            schema_data: BenchmarkSchema = json.load(f)
+
+        compute_outputs_true_lp_norms(benchmark, overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for, workload_file=workload_file,
+                                      schema_data=schema_data, )
         compare_true_and_estimated_p_norms(benchmark)
 
     # TODO compare against self join solution

@@ -31,9 +31,9 @@ def estimate(
         verbose: bool = False,
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
-        timer = None,
-        var_to_compute_norms_for: AliasColPair | None = None
-) -> tuple[float, dict[int, float]]:
+        timer=None,
+        columns_to_compute_norms_for: list[AliasColPair] | None = None
+) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # handle groupby queries
     query_sql = input_query_sql
     if "*" in input_query_sql:  # convert the * to COUNT(*)
@@ -46,7 +46,11 @@ def estimate(
     #     # replace the DISTINCT(...) with COUNT(DISTINCT(...))
     #     query_sql = _add_count_to_distinct(query_sql)
 
-    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config, var_to_compute_norms_for=var_to_compute_norms_for)
+    columns_to_compute_norms_for_to_join_pool = {}
+
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config,
+                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(
@@ -60,7 +64,7 @@ def estimate(
         compute_p_norms=compute_p_norms,
         compute_p_norms_fast=compute_p_norms_fast,
         timer=timer,
-        var_to_compute_norms_for=var_to_compute_norms_for,
+        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
     )
 
     return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and
