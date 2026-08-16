@@ -10,22 +10,37 @@ def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int,
     Generate SQL to get base norms for a join column.
     Returns the SQL string.
     """
-    select_clauses = ["l0", "l1"] + [f"POWER(l{p}, 1.0/{p})" for p in range(2, max_p + 1)] + ["l_inf"]
+    use_og_version = True
+    if use_og_version:
+        select_clauses = ["l0", "l1"] + [f"POWER(l{p}, 1.0/{p})" for p in range(2, max_p + 1)] + ["l_inf"]
+    else:
+        select_clauses = ["max(l0)", "max(l1)"] + [f"POWER(max(l{p}), 1.0/{p})" for p in range(2, max_p + 1)] + ["max(l_inf)"]
+
     select_clause_str = ", ".join(select_clauses)
 
     pred_value_id = f"pred_value_id >= {prefix_value}" if prefix_value != -1 else "1 = 1"
 
     norm_table_name = "norms" if not is_groupby else "norms_groupby"
 
-    return f"""-- base (prefix) norms for {vertex.relation_name}.{join_column}
-             SELECT {select_clause_str} FROM {norm_table_name} 
-             WHERE relation_name = '{vertex.relation_name}' 
+    base_constraints = f""" WHERE relation_name = '{vertex.relation_name}' 
              AND join_var_name = '{join_column}'
              AND aggregator_name = 'NOPRED'
-             AND {pred_value_id}
-             ORDER BY pred_value_id ASC
-             LIMIT 1
-             ;"""
+             AND {pred_value_id}"""
+
+    if not use_og_version:
+        pred_value_id = "pred_value_id >= (" + f"""SELECT MIN(pred_value_id) FROM {norm_table_name}""" + base_constraints + ")"
+
+    sql_statement = f"""-- base (prefix) norms for {vertex.relation_name}.{join_column}
+                   SELECT {select_clause_str} FROM {norm_table_name} 
+                   """ + base_constraints + f"""
+                   AND {pred_value_id}"""
+    if use_og_version:
+        return sql_statement + f"""
+                   ORDER BY pred_value_id ASC
+                   LIMIT 1
+                   ;"""
+    else:
+        return sql_statement + ";"
 
 
 def fetch_base_norms(
@@ -41,8 +56,7 @@ def fetch_base_norms(
             # injecting precomputed norms instead of fetching
             if injected_norms and (v.alias, join_column) in injected_norms:
                 statistics[(v.alias, join_column)] = injected_norms[(v.alias, join_column)]
-                continue
-                # skipping the usual logic, as it doesn't work anymore with injected domain size
+                continue # skipping the usual logic, as it doesn't work anymore with injected domain size
 
 
             pool_id = join_graph.join_pool_map[(v.alias, join_column)]
