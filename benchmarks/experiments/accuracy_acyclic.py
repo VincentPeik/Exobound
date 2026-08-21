@@ -213,10 +213,7 @@ def estimation_experiment_other_approaches(benchmark: str, approach: str):
 
 
 def build_benchmarks(benchmark, groupby: bool | None = None):
-    # for benchmark in [  # "stats",
-    #    "joblight"  # , "jobrange", "jobjoin",
-    #    # "sqlstorm_job"
-    # ]:
+    # for benchmark in  benchmarks: # [  # "stats","joblight"  # , "jobrange", "jobjoin","sqlstorm_job" ]:
     if groupby:
         enable_groupby = groupby
     else:
@@ -409,7 +406,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
             diff = estimated_norm_looser_bounds - estimated_norm
 
-            if overestimation_quotient_looser_bounds < 1 or overestimation_quotient < 1:
+            if overestimation_quotient < 1:  # overestimation_quotient_looser_bounds < 1 or
 
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
                 print("true:  ", true_norm)
@@ -418,7 +415,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
                 print("difference: ", diff)
                 print("")
                 if p == 1:
-                    print(query_id)
+                    print(query_id, "<-------")
                     # assert False
 
     plt.figure()
@@ -606,13 +603,17 @@ if __name__ == "__main__":
     # exit()
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
+
+    # build_benchmarks("joblight", groupby=True)
+    # build_benchmarks("tpcds", groupby=True)
+
     benchmarks_to_use = [
-        "job_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "job_gby"
+        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "job_gby"
 
     for benchmark in benchmarks_to_use:
         if benchmark == "job_gby":
             benchmark = "joblight"
-            variant = "small"  # "small", "mixed", "large"
+            variant = "large"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             # workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
             enable_groupby = True
@@ -620,11 +621,11 @@ if __name__ == "__main__":
             workload_file = None
             enable_groupby = None
 
-        build_benchmarks(benchmark, enable_groupby)
+        # build_benchmarks(benchmark, enable_groupby)
         # for non group by benchmarks still need to manually add
         # columns_to_compute_norms_for = [("T", "production_year"), ("T","kind_id")]  # [("T", "production_year"), ("T","kind_id")]  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
         columns_to_compute_norms_for = None
-        estimation_benchmarks(benchmark, verbose=False, workload_file=workload_file, groupby=enable_groupby,
+        estimation_benchmarks(benchmark, verbose=True, workload_file=workload_file, groupby=enable_groupby,
                               columns_to_compute_norms_for=columns_to_compute_norms_for)
 
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
