@@ -1,1 +1,1 @@
-SELECT DISTINCT(ctr1.ctr_customer_sk) FROM customer_total_return ctr1, customer c WHERE ctr1.ctr_customer_sk = c.c_customer_sk
+SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk) FROM store_returns sr, date_dim d WHERE sr.sr_returned_date_sk = d.d_date_sk and d.d_year = 2000
