@@ -106,36 +106,43 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
             query_sql = queries[query_id - 1]
 
             if overwrite_columns_to_compute_norms_for is None and config.enable_groupby:
-                cur_columns = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
-                cur_columns = [(alias, column.lower()) for (alias, column) in cur_columns]
-                arguments["columns_to_compute_norms_for"] = cur_columns
+                columns_to_compute_norms_for = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
+                columns_to_compute_norms_for = [(alias, column.lower()) for (alias, column) in
+                                                columns_to_compute_norms_for]
             else:
-                arguments["columns_to_compute_norms_for"] = overwrite_columns_to_compute_norms_for
+                columns_to_compute_norms_for = overwrite_columns_to_compute_norms_for
 
-            arguments["input_query_sql"] = query_sql
-            arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
+            use_multiple_columns_at_once = True  # TODO more like a temporary switcher. revert to just using all columns (or whatever is best)
+            if use_multiple_columns_at_once:
+                column_sets = [columns_to_compute_norms_for]
+            else:
+                column_sets = [[individual_column] for individual_column in columns_to_compute_norms_for]
+            for column_set in column_sets:
+                arguments["columns_to_compute_norms_for"] = column_set
+                arguments["input_query_sql"] = query_sql
+                arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
-            # estimation with one of the methods
-            this_estimate, p_norms = estimate_p_norms(**arguments)
+                # estimation with one of the methods
+                this_estimate, p_norms = estimate_p_norms(**arguments)
 
-            if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
-                for alias_column_pair in sorted(p_norms.keys()):
+                if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
+                    for alias_column_pair in sorted(p_norms.keys()):
 
-                    # new query identifier combining id and for which war the norms are computed,
-                    # as there are now multiple sets of p norms being saved per query
-                    query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
-                    this_query_ids.append(query_identifier)
-                    estimates.append(this_estimate)
+                        # new query identifier combining id and for which war the norms are computed,
+                        # as there are now multiple sets of p norms being saved per query
+                        query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
+                        this_query_ids.append(query_identifier)
+                        estimates.append(this_estimate)
 
-                    norms = p_norms[alias_column_pair]
-                    for p, norm in norms.items():
-                        p_norms_per_p[p].append(norm)
+                        norms = p_norms[alias_column_pair]
+                        for p, norm in norms.items():
+                            p_norms_per_p[p].append(norm)
 
-            if arguments["compute_p_norms_fast"]:
-                for alias_column_pair in sorted(p_norms.keys()):
-                    norms = p_norms[alias_column_pair]
-                    for p, p_norm_loose_bound in norms.items():
-                        p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+                if arguments["compute_p_norms_fast"]:
+                    for alias_column_pair in sorted(p_norms.keys()):
+                        norms = p_norms[alias_column_pair]
+                        for p, p_norm_loose_bound in norms.items():
+                            p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
 
     result_dictionary = {
         "QueryID": this_query_ids,
@@ -285,7 +292,7 @@ def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
                 POWER(l8, 1.0/8) AS l8,
                 POWER(l9, 1.0/9) AS l9,
                 POWER(l10, 1.0/10) AS l10,
-                l11 AS l11
+                l11 AS l11 
                 FROM SUMMED_POWERS"""
 
     return con.execute(full_sql).df()
@@ -311,14 +318,6 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
         query_id = query_ids[i]
         benchmark_query = queries[query_id - 1]
 
-        # TODO potential fall back for non-groupby case, idk...
-        # if column_to_compute_norms_for is None:
-        #    if benchmark == "joblight":
-        #        column_to_compute_norms_for = "t.id"  # all joblight queries join on t.id
-        #    elif benchmark == "tpcds":
-        #        column_to_compute_norms_for = "d.d_date_sk"
-        #    else:
-        #        assert False  # TODO maybe raise error here...
         if overwrite_columns_to_compute_norms_for is None:
             cur_columns = extract_groupby_vars_from_sql(benchmark_query, schema_data)
             cur_columns = [(alias, column.lower()) for (alias, column) in cur_columns]
@@ -406,7 +405,8 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
             diff = estimated_norm_looser_bounds - estimated_norm
 
-            if overestimation_quotient < 1:  # overestimation_quotient_looser_bounds < 1 or
+            check_for_underestimation = True # TODO some temporary thing as well
+            if overestimation_quotient < 1 - 0.001 and check_for_underestimation:
 
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
                 print("true:  ", true_norm)
@@ -543,19 +543,20 @@ def estimate_tpcds_q1():
             var_to_inject = ("CTR1", "CTR_STORE_SK")
         injected_norms[var_to_inject] = p_norm_list
 
-    updated_query = subquery_sql.replace("SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
-                                         "SELECT DISTINCT sr.sr_customer_sk, sr.sr_store_sk as jc"
-                                         # "SELECT DISTINCT sr.sr_customer_sk as jc, sr.sr_store_sk"
-                                         )  # TODO double check here
-    con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
+        select_clause, remaining_sql = subquery_sql.split("FROM", maxsplit=1)
+        select_clause = select_clause.replace("SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
+                                              "SELECT DISTINCT sr.sr_customer_sk, sr.sr_store_sk")
+        select_clause = select_clause.replace(alias_col_pair[1], alias_col_pair[1] + " as jc ")
+        updated_query = "FROM".join([select_clause, remaining_sql])
+        con = duckdb.connect("./../../data/duckdb/tpcds_duckdb.db")
 
-    true_norms_df = compute_true_norms_as_df(con, updated_query)
+        true_norms_df = compute_true_norms_as_df(con, updated_query)
 
-    true_norms_dict = {p: true_norms_df.at[0, "l" + str(p)] for p in range(0, 12)}
-    print(true_norms_dict)
-    # true_norms_list = [[true_norms_dict[p] for p in range(0, 12)]]
-    for p in range(0, 12):
-        print(f"overestimation for l{p}:", injected_norms[("CTR1", "CTR_STORE_SK")][p] / true_norms_dict[p])
+        true_norms_dict = {p: true_norms_df.at[0, "l" + str(p)] for p in range(0, 12)}
+        print(true_norms_dict)
+
+        for p in range(0, 12):
+            print(f"overestimation for l{p}:", injected_norms[var_to_inject][p] / true_norms_dict[p])
 
     # rebuilding statistics without group bys, as Lpbound expects the regular "norms" table instead of "norms groupby" table if the join graph doesn't have the group by attribute
     # config.enable_groupby = False
@@ -598,34 +599,61 @@ def estimate_tpcds_q1():
     print("true cardinality: ", true_card)
 
 
+def run_regular_lpbound():
+    joblight_gby_q_53 = "SELECT DISTINCT(mc.company_type_id, t.kind_id) FROM movie_companies AS mc, movie_info AS mi, title AS t WHERE mc.company_id = 22956 AND mi.info_type_id = 16 AND t.id = mc.movie_id AND t.production_year > 2010 AND t.id = mi.movie_id AND mc.company_type_id IS NOT NULL AND t.kind_id IS NOT NULL;"
+    config = LpBoundConfig(
+        benchmark_name="joblight",
+        p_max=10,
+        enable_groupby=True,
+    )
+    args_og_lp_bound = {"input_query_sql": joblight_gby_q_53,
+                        "config": config,
+                        "dump_lp_program_file": None,
+                        "verbose": True,
+                        "compute_p_norms": False,
+                        "compute_p_norms_fast": False,
+                        "timer": None}
+    estimate_p_norms(**args_og_lp_bound)
+
+
 if __name__ == "__main__":
+    # run_regular_lpbound()
     # estimate_tpcds_q1()
     # exit()
     # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
     # Would need some added logic to get the benchmark "LPBound-ready"
 
-    # build_benchmarks("joblight", groupby=True)
-    # build_benchmarks("tpcds", groupby=True)
+    # enable once to build benchmarks
+    rebuild_benchmarks = False
+    if rebuild_benchmarks:
+        build_benchmarks("joblight", groupby=True)
+        # build_benchmarks("jobrange", groupby=True)
+        build_benchmarks("tpcds", groupby=True)
 
     benchmarks_to_use = [
-        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "job_gby"
+        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
     for benchmark in benchmarks_to_use:
-        if benchmark == "job_gby":
-            benchmark = "joblight"
-            variant = "large"  # "small", "mixed", "large"
+        if "gby" in benchmark:
+            benchmark = benchmark.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
+            variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
-            # workload_file = "\\\\wsl$\\Ubuntu\\home\\vincent\\LpBound\\benchmarks\\workloads\\joblight_gby\\joblight_groupby_small.sql"
             enable_groupby = True
         else:
             workload_file = None
             enable_groupby = None
 
         # build_benchmarks(benchmark, enable_groupby)
-        # for non group by benchmarks still need to manually add
-        # columns_to_compute_norms_for = [("T", "production_year"), ("T","kind_id")]  # [("T", "production_year"), ("T","kind_id")]  # ("SR","sr_returned_date_sk")  # ("T", "production_year"), ("SR","sr_customer_sk")
-        columns_to_compute_norms_for = None
-        estimation_benchmarks(benchmark, verbose=True, workload_file=workload_file, groupby=enable_groupby,
+        # for non group by benchmarks still need to manually add columns_to_compute_norms_for
+        if enable_groupby == False:
+            columns_to_compute_norms_for = [("T", "production_year"), ("T", "kind_id")]
+        else:
+            columns_to_compute_norms_for = None
+        # for job_gby_larger queries 16 & 19
+        # columns_to_compute_norms_for = [("MC", "company_id")] #("CI", "nr_order"), ("T", "episode_of_id"), ("MC", "company_id")]
+
+        verbose = False
+        estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,
                               columns_to_compute_norms_for=columns_to_compute_norms_for)
 
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:

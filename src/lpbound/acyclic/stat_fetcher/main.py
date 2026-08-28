@@ -25,7 +25,8 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
 
     jg = parse_sql_query_to_join_graph(query, schema_data)
 
-    # TODO remove/relocate/integrate later on
+    # TODO maybe remove/relocate/integrate later on
+    # adding "fake" join columns for all columns to compute norms for. That way they get individual LP variables and specific statistics fetched for them
     if columns_to_compute_norms_for:
         for pair in columns_to_compute_norms_for:
         # needs upper case column names here (probably?)
@@ -34,7 +35,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             var_to_compute_norms_for = (alias, column)
             new_fake_pool_id = max(jg.join_pool_map.values()) + 1
             jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
-            jg.join_pool_alias_map[alias].append(new_fake_pool_id)  # TODO check if this is needed
+            jg.join_pool_alias_map[alias].append(new_fake_pool_id)
             jg.vertices[alias].join_columns.add(column)
 
             mapping_container[pair] = new_fake_pool_id

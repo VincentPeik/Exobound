@@ -9,7 +9,7 @@ from lpbound.utils.sql_execution import execute_fetchone_sql
 def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int, is_groupby: bool) -> str:
     args = locals()
     # select which version of the _produce_base_norms_sql function to use
-    method_to_use = "og"  # "og", "fixed", "pred_inspired"
+    method_to_use = "fixed"  # "og", "fixed", "pred_inspired"
     # TODO maybe rename the functions/differentiations to the way they fetch the norms, so like og/max/groupby_specifying
     if not is_groupby:
         method_to_use = "og"
@@ -96,7 +96,6 @@ def _pred_inspired_produce_base_norms_sql(vertex: Vertex, join_column: str, pref
     groupby_sql = ""
     if is_groupby:
         if len(vertex.groupby_vars) > 0:  # not *
-            # TODO that doesn't work because it only takes the one on this vertex and as there is only one per vertex it doesn't take all
             groupby_vars_str = "|".join(ordered_non_dup_vars(vertex.groupby_vars))
             groupby_sql = f"AND groupby_vars_name = '{groupby_vars_str}'"
         else:  # *

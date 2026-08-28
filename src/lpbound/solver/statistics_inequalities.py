@@ -9,14 +9,13 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 
 
 def add_statistics_inequalities(
-    solver: pywraplp.Solver,
-    lp_variables: dict[str, pywraplp.Variable],
-    statistics_dict: Stats,  # [(alias, join_column)] -> [lp_norm]
-    join_pool_map: dict[AliasColPair, int],
-    join_pool_alias_map: dict[str, list[int]],
-    verbose: bool = False,
+        solver: pywraplp.Solver,
+        lp_variables: dict[str, pywraplp.Variable],
+        statistics_dict: Stats,  # [(alias, join_column)] -> [lp_norm]
+        join_pool_map: dict[AliasColPair, int],
+        join_pool_alias_map: dict[str, list[int]],
+        verbose: bool = False,
 ):
-
     counter = 1
 
     for key, norms in statistics_dict.items():
@@ -61,18 +60,33 @@ def add_statistics_inequalities(
 
 
 def add_domain_size_inequalities(
-    solver: pywraplp.Solver,
-    lp_variables: dict[str, pywraplp.Variable],
-    domain_size_statistics: DomainSizeStats,
-    verbose: bool = False,
+        solver: pywraplp.Solver,
+        lp_variables: dict[str, pywraplp.Variable],
+        domain_size_statistics: DomainSizeStats,
+        verbose: bool = False,
+        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
 ):
     """
     Add domain size inequalities to the solver.
     h(groupby_vars) <= log2(domain_size)
     """
     counter = 1
+
     for alias, domain_size in domain_size_statistics.items():
-        groupby_vars_entropy = entropy([f"0{alias}"])
+
+        matching_gby_pools = []
+        if columns_to_compute_norms_for_to_join_pool is not None:
+            for col_alias, groupby_col in columns_to_compute_norms_for_to_join_pool.keys():
+                if col_alias == alias:
+                    # TODO currently assuming all groupby vars are getting passed and only 1 groupby var per table
+                    pool_id = columns_to_compute_norms_for_to_join_pool[(col_alias, groupby_col)]
+                    matching_gby_pools.append(str(pool_id))
+        if matching_gby_pools:
+            groupby_vars_entropy = entropy(
+                [f"0{alias}"] + matching_gby_pools)  # TODO could be just the pool_ids or also f"0{alias}" + pool_ids
+        else:
+            groupby_vars_entropy = entropy([f"0{alias}"])
+
         constraint, contraint_id = (
             lp_variables[groupby_vars_entropy] <= np.log2(float(domain_size)),
             f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size}) | inf | {alias}.*",
@@ -85,7 +99,7 @@ def add_domain_size_inequalities(
 
 
 def get_groupby_objective_entropy(
-    domain_size_statistics: DomainSizeStats,
+        domain_size_statistics: DomainSizeStats,
 ) -> str:
     """
     Get the groupby objective entropy.

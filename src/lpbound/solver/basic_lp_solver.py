@@ -73,6 +73,7 @@ def run_base_lp_solver(
             lp_variables,
             domain_size_statistics,
             verbose=verbose,
+            columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
         )
         # update the objective entropy to be only the groupby variables
         objective_entropy = get_groupby_objective_entropy(domain_size_statistics)
@@ -126,6 +127,19 @@ def run_base_lp_solver(
             os.makedirs(lp_norm_dump_folder, exist_ok=True)
 
         p_norms: dict[AliasColPair, dict[int, float]] = {}  # column -> p -> norm
+
+        # TODO check if this changes anything
+        groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
+        sorted_groupby_pools = sorted(list(set(groupby_pools)))
+        combined_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
+
+        # objective_entropy += "_" + combined_var  # e.g. _0T_0MC_2_3_4
+
+        # objective_entropy += "_" + target_var
+        objective_entropy = combined_var
+
+        if verbose:
+            print("updated objective entropy:", objective_entropy)
 
         for col_to_compute_for in columns_to_compute_norms_for_to_join_pool.keys():
             p_norms[col_to_compute_for] = {}
@@ -205,6 +219,15 @@ def run_base_lp_solver(
             print(
                 f"value of new pool({target_var}) for {str(col_to_compute_for)}: {lp_variables[target_var].solution_value()}")
 
+    # TODO remove after debugging
+    debugging = False
+    if debugging:
+        print("lp_variables[1].solution_value()", lp_variables["1"].solution_value())
+        print("lp_variables[2].solution_value()", lp_variables["2"].solution_value())
+        print("lp_variables[3].solution_value()", lp_variables["3"].solution_value())
+        for lp_var in lp_variables.keys():
+            if "MC" in lp_var:
+                print(lp_var, lp_variables[lp_var].solution_value())
     if compute_p_norms or compute_p_norms_fast:
         one_column = list(p_norms.keys())[0]
         solution_cardinality = p_norms[one_column][1]
