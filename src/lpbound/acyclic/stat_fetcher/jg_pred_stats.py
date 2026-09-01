@@ -74,8 +74,10 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
     if join_graph.is_groupby:
         if len(vertex.groupby_vars) > 0:  # not *
             groupby_vars_str = "|".join(ordered_non_dup_vars(vertex.groupby_vars))
-            # groupby_sql = f"AND groupby_vars_name = '{groupby_vars_str}'"
-            groupby_sql = "AND groupby_vars_name = '*'"  # TODO revert after testing?
+            groupby_sql = f"AND groupby_vars_name = '{groupby_vars_str}'"
+            if join_column in vertex.groupby_vars:
+                # TODO currently only overwriting in the special case where join column == groupby var (or is one of the groupby vars)
+                groupby_sql = "AND groupby_vars_name = '*'"
         else:  # *
             groupby_sql = "AND groupby_vars_name = '*'"
 

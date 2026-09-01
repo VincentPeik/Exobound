@@ -4,6 +4,7 @@ from math import ceil
 
 import numpy as np
 from duckdb import DuckDBPyConnection
+
 from lpbound.acyclic.join_graph.sql_parser import parse_sql_query_to_join_graph
 from lpbound.utils.types import AliasColPair
 from matplotlib import pyplot as plt
@@ -31,6 +32,11 @@ from benchmarks.approaches.duckdb_helper.duckdb_helper import (
     get_duckdb_estimate,
     get_duckdb_estimate_with_time,
 )
+
+import sqlglot
+from sqlglot import parse_one, exp
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer import build_scope, Scope
 
 
 class Timer:
@@ -405,7 +411,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
             diff = estimated_norm_looser_bounds - estimated_norm
 
-            check_for_underestimation = True # TODO some temporary thing as well
+            check_for_underestimation = True  # TODO some temporary thing as well
             if overestimation_quotient < 1 - 0.001 and check_for_underestimation:
 
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
@@ -504,7 +510,7 @@ def create_tpcds_query_file():
     # TODO more parsing probably needed. Like replacing group bys etc, if we want to run on LpBound
 
 
-def estimate_tpcds_q1():
+def estimate_tpcds_q1(verbose=True):
     dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
     config = LpBoundConfig(
         benchmark_name="tpcds",
@@ -523,7 +529,7 @@ def estimate_tpcds_q1():
 
     columns_to_compute_norms_for = [("SR", "sr_customer_sk"), ("SR", "sr_store_sk")]
     card_est, p_norms = estimate_p_norms(input_query_sql=subquery_sql, config=config,
-                                         dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=True,
+                                         dump_lp_program_file=dump_lp_program_path + "sub_query.lp", verbose=verbose,
                                          compute_p_norms=True, compute_p_norms_fast=False,
                                          columns_to_compute_norms_for=columns_to_compute_norms_for)
 
@@ -543,6 +549,7 @@ def estimate_tpcds_q1():
             var_to_inject = ("CTR1", "CTR_STORE_SK")
         injected_norms[var_to_inject] = p_norm_list
 
+        # computing true norms
         select_clause, remaining_sql = subquery_sql.split("FROM", maxsplit=1)
         select_clause = select_clause.replace("SELECT DISTINCT (sr.sr_customer_sk, sr.sr_store_sk)",
                                               "SELECT DISTINCT sr.sr_customer_sk, sr.sr_store_sk")
@@ -553,7 +560,7 @@ def estimate_tpcds_q1():
         true_norms_df = compute_true_norms_as_df(con, updated_query)
 
         true_norms_dict = {p: true_norms_df.at[0, "l" + str(p)] for p in range(0, 12)}
-        print(true_norms_dict)
+        # print(true_norms_dict)
 
         for p in range(0, 12):
             print(f"overestimation for l{p}:", injected_norms[var_to_inject][p] / true_norms_dict[p])
@@ -569,20 +576,12 @@ def estimate_tpcds_q1():
                         AND s.s_store_sk = ctr1.ctr_store_sk
                         AND s.s_state = 'TN' """
 
-    # fetching statistics with the estimated norms getting used in the process already to not mess up e.g.
+    # injecting the subquery norms so they are used instead of fetching statistics. with the estimated norms getting used in the process already to not mess up e.g.
     # the prefix trick by loading too small values from the fake tables
-    statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query_sql, config, injected_norms)
 
-    # Can't generate l0 norm for subquery
-    # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality)
-    # domain size statistics should be support size or l0 norm.
-    # TODO also integrate that into stats fetching with injected norms
-    # TODO should use l0 here in case there is a better estimate later on. On the other hand, should also make it clear that currently l0 is the same as l1
-    domain_size_statistics["CTR1"] = ceil(card_est)
-
-    card_est, _ = run_solver(jg, statistics, domain_size_statistics, method="base", demo_mode=False,
-                             dump_lp_program_file=dump_lp_program_path + "main_query.lp", verbose=True,
-                             compute_p_norms=False, compute_p_norms_fast=False)
+    card_est, _ = estimate_p_norms(input_query_sql=main_query_sql, config=config,
+                                   dump_lp_program_file=dump_lp_program_path + "main_query.lp", verbose=verbose,
+                                   compute_p_norms=False, compute_p_norms_fast=False, injected_norms=injected_norms)
     print("estimated card", card_est)
 
     subquery_sql_with_renamed_col = subquery_sql.replace(
@@ -599,8 +598,11 @@ def estimate_tpcds_q1():
     print("true cardinality: ", true_card)
 
 
+joblight_gby_q_53 = "SELECT DISTINCT(mc.company_type_id, t.kind_id) FROM movie_companies AS mc, movie_info AS mi, title AS t WHERE mc.company_id = 22956 AND mi.info_type_id = 16 AND t.id = mc.movie_id AND t.production_year > 2010 AND t.id = mi.movie_id AND mc.company_type_id IS NOT NULL AND t.kind_id IS NOT NULL;"
+tpcds_q1 = "WITH customer_total_return_new AS (SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk FROM store_returns sr, date_dim d WHERE sr.sr_returned_date_sk = d.d_date_sk and d.d_year = 2000) SELECT DISTINCT (ctr1.ctr_customer_sk) FROM customer_total_return_new ctr1, customer c, store s WHERE ctr1.ctr_customer_sk = c.c_customer_sk AND s.s_store_sk = ctr1.ctr_store_sk AND s.s_state = 'TN'"
+
+
 def run_regular_lpbound():
-    joblight_gby_q_53 = "SELECT DISTINCT(mc.company_type_id, t.kind_id) FROM movie_companies AS mc, movie_info AS mi, title AS t WHERE mc.company_id = 22956 AND mi.info_type_id = 16 AND t.id = mc.movie_id AND t.production_year > 2010 AND t.id = mi.movie_id AND mc.company_type_id IS NOT NULL AND t.kind_id IS NOT NULL;"
     config = LpBoundConfig(
         benchmark_name="joblight",
         p_max=10,
@@ -616,7 +618,174 @@ def run_regular_lpbound():
     estimate_p_norms(**args_og_lp_bound)
 
 
+def estimate_query_with_subqueries(query: str, config):
+    """estimates the cardinality of a query containing a subquery/CTE.
+    1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
+    2. estimate p-norms of all subqueries/CTEs
+    3. Inject statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
+    # TODO do it for each CTE and stuff later on
+    query, _, _ = rename_cte_to_stubs(query)
+    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config)
+    norms_to_inject = {}
+    for col_sub_query, col_main_query in mapping_columns_subquery_to_main_query.items():
+        available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
+        # Kind of can't generate l0 norm for subquery (yet)
+        # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
+        # domain size statistics should be support size (which should also be the l0 norm).
+
+        # use l0 here in case there is a better estimate later on.
+        if 0 not in available_p_norms:
+            l0 = p_norms[col_sub_query][1]
+            p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
+        else:
+            p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
+
+        col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
+        norms_to_inject[col_main_query] = p_norms_list
+    # remove the CTEs
+    ast = parse_one(query)
+    ast.args.pop("with", None)
+    # removing aliases TODO needed?
+    for alias_node in ast.expressions:
+        alias_node.set("alias", "")
+    main_query = ast.sql()
+    # removing "AS" in the from clause
+    main_query = main_query.replace(" as ", " ")
+    main_query = main_query.replace(" AS ", " ")
+    print(main_query)
+    print(norms_to_inject)
+    card_est, _ = estimate_p_norms(main_query, config, verbose=False, compute_p_norms=False,
+                                   injected_norms=norms_to_inject)
+    print(card_est)
+    return card_est
+
+
+def _estimate_subquery(query: str, config):
+    """"""
+    # TODO also need to insert CTEs' computed norms into other CTEs
+    ast = parse_one(query)
+    scope_root = build_scope(ast)
+    for CTE in ast.find_all(exp.CTE):
+        subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
+
+        table_to_its_aliases = {}
+        CTE_table_name = CTE.alias
+        table_identifier = exp.to_identifier(CTE_table_name)
+
+        table_to_its_aliases[CTE_table_name] = []
+        for table in ast.find_all(exp.Table):
+            if table.this == table_identifier:
+                table_to_its_aliases[CTE_table_name].append(table.alias)
+
+        # finding the columns we need norms for. Those are all columns used in other queries
+        columns_to_compute_norms_for = []
+        mapping_columns_subquery_to_main_query: dict[AliasColPair, AliasColPair] = {}
+        for column in ast.find_all(exp.Column):
+            if column.table in table_to_its_aliases[CTE_table_name]:
+                src_scope: Scope = scope_root.sources[
+                    column.table]  # TODO check something like "src_scope == CTE.scope"
+                for res in src_scope.walk():
+                    if isinstance(res, exp.Alias):
+                        if res.alias == column.this.this:
+                            og_table_name = res.this.table
+                            og_attribute_name = res.this.this.this
+                            # add the alias of the original table, i.e. as it is used inside the CTE where we compute the norms on
+                            columns_to_compute_norms_for.append((og_table_name.upper(), og_attribute_name))
+
+                            mapping_columns_subquery_to_main_query[(og_table_name.upper(), og_attribute_name)] = (
+                                column.table.upper(), column.this.this)
+        # removing duplicates TODO might be suboptimal with mapping
+        columns_to_compute_norms_for = list(set(columns_to_compute_norms_for))
+        # remove aliases from select clause
+        ast_subquery = parse_one(subquery)
+        select_node = ast_subquery.find(exp.Select)
+        for alias_node in select_node.expressions:
+            alias_node.set("alias", "")
+
+        subquery = ast_subquery.sql()
+        _, p_norms = estimate_p_norms(subquery, config, columns_to_compute_norms_for=columns_to_compute_norms_for)
+        return p_norms, mapping_columns_subquery_to_main_query
+
+
+def rename_cte_to_stubs(query: str):
+    """"""
+    # TODO probably need that scope function from the parser
+    ast = parse_one(query)
+    ast = qualify(ast, quote_identifiers=False)
+
+    CTE_to_stub = {}
+    cur_stub = 0
+    CTE_alias_to_stub_column = {}
+    # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
+    for CTE in ast.find_all(
+            exp.CTE):  # TODO also need subqueries -> potentially problematic because those could be unnamed
+        # TODO subqueries in general need more handling
+        table_name = CTE.alias
+        table_identifier = exp.to_identifier(table_name)
+        stub_table_name = "stub_table_" + str(cur_stub)
+        stub_table_identifier = exp.to_identifier(stub_table_name)
+        CTE_to_stub[table_name] = stub_table_name
+        cur_stub += 1
+
+        # renaming the CTE
+        CTE.set("alias", stub_table_identifier)  # TODO idk if needed
+
+        # renaming all usages of the CTE
+        for table_occurrence in ast.find_all(exp.Table):
+            if table_occurrence.this == table_identifier:
+                table_occurrence.set("this", stub_table_identifier)
+
+        CTE_alias_to_stub_column[table_name] = {}
+        cur_column_stub = 0
+        all_aliases = list(CTE.find(exp.Select).find_all(
+            exp.Alias))  # TODO what if there is a "SELECT *" in the subquery? -> seems unlikely/impossible with tpcds CTE's
+
+        for attr_alias in all_aliases:
+            given_alias = attr_alias.alias
+            alias_identifier = exp.to_identifier(given_alias)
+            # TODO should really make more clear what exactly is fetched by each call (.this/.alias/.this.this/etc.) in this function (all functions with sqlglot ast)
+
+            stub_attribute_name = "stub_attribute_" + str(cur_column_stub)
+            stub_identifier = exp.to_identifier(stub_attribute_name)
+
+            CTE_alias_to_stub_column[table_name][given_alias] = stub_attribute_name
+            cur_column_stub += 1
+
+            # renaming the attribute alias
+            attr_alias.set("alias", stub_identifier)
+            # renaming all usages of the attribute
+            for attribute_occurrence in ast.find_all(exp.Column):
+                if attribute_occurrence.this == alias_identifier:
+                    attribute_occurrence.this.set("this", stub_identifier)
+
+    return ast.sql(), CTE_to_stub, CTE_alias_to_stub_column
+
+
 if __name__ == "__main__":
+    config = LpBoundConfig(
+        benchmark_name="tpcds",
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=True,
+    )
+
+    estimate_query_with_subqueries(tpcds_q1, config)
+    exit()
+    with open(f"{LpBoundPaths.SCHEMAS_DIR}/tpcds_schema.json", "r") as f:
+        schema_data = json.load(f)
+
+    ast = parse_one(tpcds_q1)
+    ast = qualify(ast)  # TODO fix schema not having the expected format (schema=schema_data)
+    print(ast.sql())
+    # print(repr(ast))
+
+    for CTE in ast.find_all(exp.CTE):
+        all_aliases = CTE.find(exp.Select).find_all(exp.Alias)
+        print([x.sql() for x in all_aliases])
+    exit()
+    print(ast.find_all("Subquery"))  # all subqueries
+    print(ast.find_all("Cte"))  # CTEs
     # run_regular_lpbound()
     # estimate_tpcds_q1()
     # exit()
@@ -636,7 +805,7 @@ if __name__ == "__main__":
     for benchmark in benchmarks_to_use:
         if "gby" in benchmark:
             benchmark = benchmark.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
-            variant = "small"  # "small", "mixed", "large"
+            variant = "large"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
         else:
@@ -649,8 +818,6 @@ if __name__ == "__main__":
             columns_to_compute_norms_for = [("T", "production_year"), ("T", "kind_id")]
         else:
             columns_to_compute_norms_for = None
-        # for job_gby_larger queries 16 & 19
-        # columns_to_compute_norms_for = [("MC", "company_id")] #("CI", "nr_order"), ("T", "episode_of_id"), ("MC", "company_id")]
 
         verbose = False
         estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,

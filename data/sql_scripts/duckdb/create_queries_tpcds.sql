@@ -521,7 +521,13 @@ create table store_sales
 );
 create table customer_total_return
 (
-    ctr_customer_sk     integer,
-    ctr_store_sk        integer,
+    ctr_customer_sk integer,
+    ctr_store_sk    integer,
     primary key (ctr_customer_sk)
+);
+create table stub_table_0
+(
+    stub_attribute_0 integer,
+    stub_attribute_1 integer,
+    primary key (stub_attribute_0)
 );

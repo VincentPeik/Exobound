@@ -31,7 +31,7 @@ def estimate(
         verbose: bool = False,
 ) -> float:
     card_estimate, _ = estimate_p_norms(input_query_sql, config, dump_lp_program_file=dump_lp_program_file,
-                                        verbose=verbose)
+                                        verbose=verbose, compute_p_norms=False)
     return card_estimate
 
 
@@ -40,10 +40,11 @@ def estimate_p_norms(
         config: LpBoundConfig,
         dump_lp_program_file: str | None = None,
         verbose: bool = False,
-        compute_p_norms: bool = False,
+        compute_p_norms: bool = True,
         compute_p_norms_fast: bool = False,
         timer=None,
-        columns_to_compute_norms_for: list[AliasColPair] | None = None
+        columns_to_compute_norms_for: list[AliasColPair] | None = None,
+        injected_norms: dict[tuple[str, str], list[float]] | None = None,
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # handle groupby queries
     query_sql = input_query_sql
@@ -60,9 +61,9 @@ def estimate_p_norms(
     columns_to_compute_norms_for_to_join_pool = {}
 
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config,
+                                                                        injected_norms=injected_norms,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool)
-
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(
         jg,

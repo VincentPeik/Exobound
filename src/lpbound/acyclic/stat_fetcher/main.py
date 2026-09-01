@@ -15,11 +15,19 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 
 
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
-                               injected_norms: dict[tuple[str, str], list[float]] | None = None, columns_to_compute_norms_for: list[AliasColPair] | None = None, mapping_container : dict[AliasColPair, int] | None | None = None) -> tuple[
+                               injected_norms: dict[tuple[str, str], list[float]] | None = None,
+                               columns_to_compute_norms_for: list[AliasColPair] | None = None,
+                               mapping_container: dict[AliasColPair, int] | None | None = None) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
     """
+    # TODO would be nice as kind of input sanitation. From here on out the code should only use table aliases and column names in upper case, but it would still clash with outer stuff relying on the old names...
+    # if columns_to_compute_norms_for:
+    #    for pair in columns_to_compute_norms_for:
+    #        assert pair[0] == pair[0].upper()
+    #        print(pair)
+    #        assert pair[1] == pair[1].upper()
     schema_data: BenchmarkSchema = load_benchmark_schema(config)
     con: DuckDBPyConnection = DatabaseManager(schema_data).create_or_load_db(read_only=True)
 
@@ -29,7 +37,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     # adding "fake" join columns for all columns to compute norms for. That way they get individual LP variables and specific statistics fetched for them
     if columns_to_compute_norms_for:
         for pair in columns_to_compute_norms_for:
-        # needs upper case column names here (probably?)
+            # needs upper case column names here (probably?)
             alias = pair[0]
             column = pair[1].upper()
             var_to_compute_norms_for = (alias, column)
@@ -46,6 +54,23 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     domain_size_statistics: DomainSizeStats = {}
     if jg.is_groupby:
         domain_size_statistics = fetch_groupby_domain_sizes(con, jg)
+
+        manually_add_domain_sizes = True  # TODO
+        # TODO check if here is the best place, maybe move to the fetch_groupby_domain_sizes function
+        # injecting l1 norm as an upper bound on domain_size
+        if injected_norms and manually_add_domain_sizes:
+            lowest_l1_per_table = {}
+            for (table, column) in injected_norms.keys():
+                if table in domain_size_statistics:
+                    l0_upper_bound = int(injected_norms[(table, column)][0])
+                    if table in lowest_l1_per_table:
+                        lowest_l1_per_table[table] = min(lowest_l1_per_table[table], l0_upper_bound)
+                    else:
+                        lowest_l1_per_table[table] = l0_upper_bound
+                    # TODO also check if the min of l0s/l1s is the correct thing for domain size? Like it should for the groupby_column
+
+            for table, domain_size in lowest_l1_per_table.items():
+                domain_size_statistics[table] = domain_size
 
     # print("----> domain_size_statistics: ", domain_size_statistics)
     for key, value in statistics.items():
@@ -72,10 +97,11 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
     # 2. Fetch predicate norms for each join column
     statistics: dict[tuple[str, str], list[float]] = fetch_predicate_norms(con, join_graph, max_p)
 
+    print(statistics)
     # 3. Compute join pool domain sizes
     compute_join_pool_domain_sizes(con, join_graph, statistics, injected_norms)
 
     # 4. Compute base norms
     statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms)
-
+    print(statistics)
     return statistics
