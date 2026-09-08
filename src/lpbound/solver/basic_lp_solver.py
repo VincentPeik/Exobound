@@ -171,6 +171,7 @@ def run_base_lp_solver(
                         time_after = time.perf_counter()
                         timer.add_time(time_after - time_before)
 
+                    assert status == pywraplp.Solver.OPTIMAL
                     if status == pywraplp.Solver.OPTIMAL:
                         solution = float(solver.Objective().Value())
                         p_norms[col_to_compute_for][p] = 2 ** solution
@@ -219,16 +220,8 @@ def run_base_lp_solver(
             print(
                 f"value of new pool({target_var}) for {str(col_to_compute_for)}: {lp_variables[target_var].solution_value()}")
 
-    # TODO remove after debugging
-    debugging = False
-    if debugging:
-        print("lp_variables[1].solution_value()", lp_variables["1"].solution_value())
-        print("lp_variables[2].solution_value()", lp_variables["2"].solution_value())
-        print("lp_variables[3].solution_value()", lp_variables["3"].solution_value())
-        for lp_var in lp_variables.keys():
-            if "MC" in lp_var:
-                print(lp_var, lp_variables[lp_var].solution_value())
     if compute_p_norms or compute_p_norms_fast:
+        print(p_norms)
         one_column = list(p_norms.keys())[0]
         solution_cardinality = p_norms[one_column][1]
         return solution_cardinality, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"
