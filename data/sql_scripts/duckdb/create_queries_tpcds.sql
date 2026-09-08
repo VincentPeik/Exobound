@@ -529,5 +529,13 @@ create table stub_table_0
 (
     stub_attribute_0 integer,
     stub_attribute_1 integer,
+    stub_attribute_2 integer,
+    stub_attribute_3 integer,
+    stub_attribute_4 integer,
+    stub_attribute_5 integer,
+    stub_attribute_6 integer,
+    stub_attribute_7 integer,
+    stub_attribute_8 integer,
+    stub_attribute_9 integer,
     primary key (stub_attribute_0)
 );

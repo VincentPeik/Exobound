@@ -305,7 +305,7 @@ def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
 
 
 def compute_outputs_true_lp_norms(benchmark: str = "joblight",
-                                  overwrite_columns_to_compute_norms_for: str | None = None,
+                                  overwrite_columns_to_compute_norms_for: list[AliasColPair] | None = None,
                                   workload_file=None, schema_data: BenchmarkSchema = None):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
@@ -624,7 +624,8 @@ def estimate_query_with_subqueries(query: str, config):
     2. estimate p-norms of all subqueries/CTEs
     3. Inject statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
     # TODO do it for each CTE and stuff later on
-    query, _, _ = rename_cte_to_stubs(query)
+    query, _, _ = rename_cte_to_stubs(query)  # TODO add schema here, maybe
+    print(query)
     p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config)
     norms_to_inject = {}
     for col_sub_query, col_main_query in mapping_columns_subquery_to_main_query.items():
@@ -707,18 +708,19 @@ def _estimate_subquery(query: str, config):
         return p_norms, mapping_columns_subquery_to_main_query
 
 
-def rename_cte_to_stubs(query: str):
+def rename_cte_to_stubs(query: str, schema_data=None):
     """"""
-    # TODO probably need that scope function from the parser
     ast = parse_one(query)
-    ast = qualify(ast, quote_identifiers=False)
+    if schema_data is not None:
+        schema_data = schema_data["relations"]
+    ast = qualify(ast, quote_identifiers=False, schema=schema_data)
 
     CTE_to_stub = {}
     cur_stub = 0
     CTE_alias_to_stub_column = {}
     # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
     for CTE in ast.find_all(
-            exp.CTE):  # TODO also need subqueries -> potentially problematic because those could be unnamed
+            exp.CTE):  # TODO also need subqueries -> potentially problematic because those are unnamed
         # TODO subqueries in general need more handling
         table_name = CTE.alias
         table_identifier = exp.to_identifier(table_name)
@@ -728,7 +730,7 @@ def rename_cte_to_stubs(query: str):
         cur_stub += 1
 
         # renaming the CTE
-        CTE.set("alias", stub_table_identifier)  # TODO idk if needed
+        CTE.set("alias", stub_table_identifier)
 
         # renaming all usages of the CTE
         for table_occurrence in ast.find_all(exp.Table):
@@ -737,8 +739,7 @@ def rename_cte_to_stubs(query: str):
 
         CTE_alias_to_stub_column[table_name] = {}
         cur_column_stub = 0
-        all_aliases = list(CTE.find(exp.Select).find_all(
-            exp.Alias))  # TODO what if there is a "SELECT *" in the subquery? -> seems unlikely/impossible with tpcds CTE's
+        all_aliases = list(CTE.find(exp.Select).find_all(exp.Alias))
 
         for attr_alias in all_aliases:
             given_alias = attr_alias.alias
@@ -753,44 +754,246 @@ def rename_cte_to_stubs(query: str):
 
             # renaming the attribute alias
             attr_alias.set("alias", stub_identifier)
-            # renaming all usages of the attribute
-            for attribute_occurrence in ast.find_all(exp.Column):
+
+            # renaming all usages of the attribute in the main query
+            main_query_ast = ast
+            subquery_ast = main_query_ast.args.pop("with", None)
+            for attribute_occurrence in main_query_ast.find_all(exp.Column):
                 if attribute_occurrence.this == alias_identifier:
                     attribute_occurrence.this.set("this", stub_identifier)
 
+            main_query_ast.set("with", subquery_ast)
+            ast = main_query_ast
     return ast.sql(), CTE_to_stub, CTE_alias_to_stub_column
 
 
+query_24a = "with ssales as (select c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size from store_sales , store_returns , store , item , customer , customer_address where ss_ticket_number = sr_ticket_number and ss_item_sk = sr_item_sk and ss_customer_sk = c_customer_sk and ss_item_sk = i_item_sk and ss_store_sk = s_store_sk and c_current_addr_sk = ca_address_sk and s_zip = ca_zip and s_market_id = 9 and i_color = 'turquoise' group by c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size) select c_last_name , c_first_name , s_store_name from ssales group by c_last_name , c_first_name , s_store_name order by c_last_name , c_first_name , s_store_name"
+
+
+def _extract_join_vars_group_by_vars(query):
+    ast = parse_one(query)
+    group_by_column_sets = []
+    join_columns = set()
+    equality_columns = set()
+    for select_node in ast.find_all(exp.Select):
+        # finding group_by columns
+        current_group_by_set = set()
+        if "group" in select_node.args:
+            for group_by_instance in select_node.args["group"].args["expressions"]:
+                group_by_column = group_by_instance.this
+                current_group_by_set.add(group_by_column)
+            group_by_column_sets.append(current_group_by_set)
+
+        # finding all join_columns
+        # Currently only handling implicit joins (comma-join having an equality predicate in the where clause)
+        # as well as equality predicates
+        if "where" in select_node.args:
+            for cond in select_node.args["where"].find_all(exp.EQ):
+                # Only treat as join condition if both sides are Column objects
+                if isinstance(cond.left, exp.Column) and isinstance(cond.right, exp.Column):
+                    join_columns.add((cond.left.sql()))
+                    join_columns.add(cond.right.sql())
+
+                # equality predicates...
+                if isinstance(cond.right, exp.Literal):
+                    equality_columns.add(cond.left.sql())
+        # TODO range predicates?
+    return group_by_column_sets, join_columns, equality_columns
+
+
+def extract_vars_to_update_schema(query, schema_path):
+    group_by_column_sets, join_columns, equality_columns = _extract_join_vars_group_by_vars(query)
+    short_to_table_dict = {}
+    with open(schema_path, "r") as fd:
+        json_dictionary = json.loads(fd.read())
+        relations_dict = json_dictionary["relations"]
+        all_tables = relations_dict.keys()
+
+    for table in all_tables:
+        # the shorthand is usually the combination of the first letter of each word in the table name
+        # e.g. "customer_returns" becomes "cr"
+        table_shorthand = "".join([part.lower()[0] for part in table.split(
+            "_")])  # TODO make sure this is only about actual tables, not given aliases??
+        # exceptions:
+        if table_shorthand == "dd":
+            #"date_dim" has only "d"
+            short_to_table_dict["d"] = table
+        short_to_table_dict[table_shorthand] = table
+
+    table_to_join_vars_dict = {}
+    table_to_equality_vars_dict = {}
+    table_to_group_by_sets_dict = {}
+
+    # TODO that kind of extracting just doesn't seem to work well with table/column aliases from subqueries being reused in the main queries
+    # TODO also what about the table alias being included. E.g. need different (string-) handling between "ct1.customer" and just "customer"
+    # TODO problem seems to be that the function assumes unqualified (i.e. no alias in front of) columns, but sometimes tpcds does use qualifiers...
+    # TODO also try to skip CTEs newly created attributes completely?
+    # Adding them to the schema.json
+    for column in join_columns:
+        # TODO current workaround, fix proper later, maybe
+        # skipping all columns that are qualified with an alias. Hopefully those should mostly be CTE results, which don't need/shouldn't have entries in the schema
+        if "." in column:
+            continue
+        table_shorthand = column.split("_")[0]
+        table = short_to_table_dict[table_shorthand]
+        if table not in table_to_join_vars_dict:
+            table_to_join_vars_dict[table] = [column]
+        else:
+            table_to_join_vars_dict[table].append(column)
+
+    for column in equality_columns:
+        table_shorthand = column.split("_")[0]
+        table = short_to_table_dict[table_shorthand]
+        if table not in table_to_equality_vars_dict:
+            table_to_equality_vars_dict[table] = [column]
+        else:
+            table_to_equality_vars_dict[table].append(column)
+
+    for group_by_set in group_by_column_sets:
+        current_sets = {}
+        for column in group_by_set:
+            column_str = column.this
+            table_shorthand = column_str.split("_")[0]
+            table = short_to_table_dict[table_shorthand]
+            if not table in current_sets:
+                current_sets[table] = set()
+            current_sets[table].add(column_str)
+
+            # Also add group_by vars as join vars, so when we create fake join_pools for them, we can fetch their statistics...
+            if table not in table_to_join_vars_dict:
+                table_to_join_vars_dict[table] = [column_str]
+            else:
+                table_to_join_vars_dict[table].append(column_str)
+
+        for available_tables in current_sets.keys():
+            if available_tables in table_to_group_by_sets_dict:
+                table_to_group_by_sets_dict[available_tables].append(current_sets[available_tables])
+            else:
+                table_to_group_by_sets_dict[available_tables] = [current_sets[available_tables]]
+    with open(schema_path, "r") as fd:
+        json_dictionary = json.loads(fd.read())
+
+        for table, join_vars in table_to_join_vars_dict.items():
+            table = table.upper()
+            if not table in json_dictionary["join_variables"]:
+                json_dictionary["join_variables"][table] = []
+
+            for join_var in join_vars:
+                join_var = join_var.upper()
+                if join_var not in json_dictionary["join_variables"][table]:
+                    json_dictionary["join_variables"][table].append(join_var)
+
+        for table, eq_vars in table_to_equality_vars_dict.items():
+            table = table.upper()
+            if not table in json_dictionary["equality_predicate_variables"]:
+                json_dictionary["equality_predicate_variables"][table] = []
+
+            for eq_var in eq_vars:
+                eq_var = eq_var.upper()
+                if eq_var not in json_dictionary["equality_predicate_variables"][table]:
+                    json_dictionary["equality_predicate_variables"][table].append(eq_var)
+
+        for table, group_by_sets in table_to_group_by_sets_dict.items():
+            table = table.upper()
+            if not table in json_dictionary["groupby_variables"]:
+                json_dictionary["groupby_variables"][table] = []
+
+            # TODO duplicate check of sets?
+            for group_by_set in group_by_sets:
+                group_by_list = sorted([group_by_var.upper() for group_by_var in group_by_set])
+                if group_by_list not in json_dictionary["groupby_variables"][table]:
+                    json_dictionary["groupby_variables"][table].append(group_by_list)
+
+    output_path = schema_path  # .replace(".json", "_2.json")
+    with open(output_path, "w") as fd_output:
+        json.dump(json_dictionary, fd_output, indent=4)
+
+
+def bring_sql_into_format(query, schema_data):
+    # removing comments
+    full_sql = ""
+    for line in query.splitlines():
+        full_sql += line.split("--")[0] + " "
+    query = full_sql.strip()
+    # qualifying columns, etc.
+    ast = parse_one(query)
+    qualify(ast, schema=schema_data["relations"], quote_identifiers=False)
+    query = ast.sql()
+
+    if "distinct" not in query.lower():
+        # converting group by variables into distinct select in both the main and sub queries
+        # TODO differentiate the case where there is no group by at all or no group by in a subquery / main query...
+        query = query.replace("select ", "select DISTINCT ")
+        query = query.replace("SELECT ", "SELECT DISTINCT ")
+    ast = parse_one(query)
+
+    # split off subquery
+    subquery_ast = ast.args.pop("with", None)
+    subquery = subquery_ast.sql()
+
+    main_query_ast = ast
+    main_query = main_query_ast.sql()
+
+    # TODO handling individually in case only one of the two has distinct
+    if "distinct" not in main_query.lower():
+        # converting group by variables into distinct select
+        main_query = main_query.replace("select ", "select DISTINCT ")
+        main_query = main_query.replace("SELECT ", "SELECT DISTINCT ")
+
+        main_query_ast = parse_one(main_query)
+    main_query_ast.args.pop("group", None)
+    # TODO assert select variables == groupby variables
+    #  Problem: if there are some group_by columns that are only appearing in aggregate functions (that might have been removed already)
+    # TODO also might need to add that not null part when converting from group-by to distinct...
+
+    if "distinct" not in subquery.lower():
+        # converting group by variables into distinct select
+        subquery = subquery.replace("select ", "select DISTINCT ")
+        subquery = subquery.replace("SELECT ", "SELECT DISTINCT ")
+
+        subquery_ast = parse_one(
+            subquery)  # TODO doesn't work because it is only the CTE rn, would need to remove the with part and/or manually add it back?
+    subquery_ast.args.pop("group", None)
+
+    # re adding subquery
+    main_query_ast.set("with", subquery_ast)
+    query = main_query_ast.sql()
+    # bringing everything into a single line
+    return " ".join(query.split())
+
+
 if __name__ == "__main__":
-    config = LpBoundConfig(
-        benchmark_name="tpcds",
-        num_mcvs=5000,
-        num_buckets=128,
-        p_max=10,
-        enable_groupby=True,
-    )
+    run_tpcds_handling = True
+    if run_tpcds_handling:
+        schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
+        with open(schema_path, "r") as fd:
+            schema_data = json.load(fd)
 
-    estimate_query_with_subqueries(tpcds_q1, config)
-    exit()
-    with open(f"{LpBoundPaths.SCHEMAS_DIR}/tpcds_schema.json", "r") as f:
-        schema_data = json.load(f)
+        all_query_locations = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/"
+        query_id_to_run = "30"
+        query_location = all_query_locations + f"{query_id_to_run}.sql"
+        # shorted version with distinct instead of group-by
+        with open(query_location, "r") as fd:
+            query = fd.read()
+        print(query)
+        extract_vars_to_update_schema(query, schema_path)
 
-    ast = parse_one(tpcds_q1)
-    ast = qualify(ast)  # TODO fix schema not having the expected format (schema=schema_data)
-    print(ast.sql())
-    # print(repr(ast))
+        query_compact = bring_sql_into_format(query, schema_data)
 
-    for CTE in ast.find_all(exp.CTE):
-        all_aliases = CTE.find(exp.Select).find_all(exp.Alias)
-        print([x.sql() for x in all_aliases])
-    exit()
-    print(ast.find_all("Subquery"))  # all subqueries
-    print(ast.find_all("Cte"))  # CTEs
-    # run_regular_lpbound()
-    # estimate_tpcds_q1()
-    # exit()
-    # TODO TPC benchmark doesn't use aliases unless the same table is used multiple times
-    # Would need some added logic to get the benchmark "LPBound-ready"
+        # build_benchmarks("tpcds")
+        # TODO automate creating those stub tables?
+
+        config = LpBoundConfig(
+            benchmark_name="tpcds",
+            num_mcvs=5000,
+            num_buckets=128,
+            p_max=10,
+            enable_groupby=True,
+        )
+
+        card_est = estimate_query_with_subqueries(query_compact, config)
+        print(card_est)
+        exit()
 
     # enable once to build benchmarks
     rebuild_benchmarks = False

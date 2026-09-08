@@ -474,44 +474,319 @@
             "S_GMT_OFFSET": "float",
             "S_TAX_PRECENTAGE": "float"
         },
-        "CUSTOMER_TOTAL_RETURN" : {"CTR_CUSTOMER_SK": "int", "CTR_STORE_SK": "int"},
-        "STUB_TABLE_0" : {"STUB_ATTRIBUTE_0": "int", "STUB_ATTRIBUTE_1": "int"}
+        "CUSTOMER_TOTAL_RETURN": {
+            "CTR_CUSTOMER_SK": "int",
+            "CTR_STORE_SK": "int"
+        },
+        "STUB_TABLE_0": {
+            "STUB_ATTRIBUTE_0": "int",
+            "STUB_ATTRIBUTE_1": "int",
+            "STUB_ATTRIBUTE_2": "int",
+            "STUB_ATTRIBUTE_3": "int",
+            "STUB_ATTRIBUTE_4": "int",
+            "STUB_ATTRIBUTE_5": "int",
+            "STUB_ATTRIBUTE_6": "int",
+            "STUB_ATTRIBUTE_7": "int",
+            "STUB_ATTRIBUTE_8": "int",
+            "STUB_ATTRIBUTE_9": "int"
+        }
     },
-    "join_variables": {"STORE_RETURNS" : ["SR_RETURNED_DATE_SK", "SR_CUSTOMER_SK", "SR_STORE_SK"],
-        "DATE_DIM" : ["D_DATE_SK"],
-        "CUSTOMER_TOTAL_RETURN" : ["CTR_CUSTOMER_SK", "CTR_STORE_SK"],
-        "CUSTOMER": ["C_CUSTOMER_SK"],
-        "STORE":  ["S_STORE_SK"],
-        "STUB_TABLE_0" : ["STUB_ATTRIBUTE_0", "STUB_ATTRIBUTE_1"]},
-
-    "equality_predicate_variables": {"DATE_DIM" : ["D_YEAR"], "STORE" : ["S_STATE"]},
+    "join_variables": {
+        "STORE_RETURNS": [
+            "SR_RETURNED_DATE_SK",
+            "SR_CUSTOMER_SK",
+            "SR_STORE_SK",
+            "SR_ITEM_SK",
+            "SR_TICKET_NUMBER"
+        ],
+        "DATE_DIM": [
+            "D_DATE_SK",
+            "D_YEAR",
+            "D_MOY"
+        ],
+        "CUSTOMER_TOTAL_RETURN": [
+            "CTR_CUSTOMER_SK",
+            "CTR_STORE_SK"
+        ],
+        "CUSTOMER": [
+            "C_CUSTOMER_SK",
+            "C_CURRENT_ADDR_SK",
+            "C_LAST_NAME",
+            "C_FIRST_NAME",
+            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID, C_SALUTATION, C_FIRST_NAME, C_LAST_NAME, C_PREFERRED_CUST_FLAG */ /*       , C_BIRTH_DAY, C_BIRTH_MONTH, C_BIRTH_YEAR, C_BIRTH_COUNTRY, C_LOGIN, C_EMAIL_ADDRESS */ /*       , C_LAST_REVIEW_DATE_SK, CTR_TOTAL_RETURN */ /* LIMIT 100; */",
+            "C_CUSTOMER_ID",
+            "C_PREFERRED_CUST_FLAG",
+            "C_EMAIL_ADDRESS",
+            "C_BIRTH_COUNTRY",
+            "C_LOGIN"
+        ],
+        "STORE": [
+            "S_STORE_SK",
+            "S_ZIP",
+            "S_STORE_NAME",
+            "S_STATE",
+            "S_COMPANY_NAME"
+        ],
+        "STUB_TABLE_0": [
+            "STUB_ATTRIBUTE_0",
+            "STUB_ATTRIBUTE_1"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_ADDRESS_SK",
+            "CA_ZIP",
+            "CA_STATE"
+        ],
+        "STORE_SALES": [
+            "SS_ITEM_SK",
+            "SS_CUSTOMER_SK",
+            "SS_STORE_SK",
+            "SS_TICKET_NUMBER",
+            "SS_SOLD_DATE_SK"
+        ],
+        "ITEM": [
+            "I_ITEM_SK",
+            "I_SIZE",
+            "I_MANAGER_ID",
+            "I_CURRENT_PRICE",
+            "I_COLOR",
+            "I_UNITS",
+            "I_CATEGORY",
+            "I_BRAND"
+        ],
+        "WEB_RETURNS": [
+            "WR_RETURNING_ADDR_SK",
+            "WR_RETURNED_DATE_SK",
+            "WR_RETURNING_CUSTOMER_SK"
+        ]
+    },
+    "equality_predicate_variables": {
+        "DATE_DIM": [
+            "D_YEAR"
+        ],
+        "STORE": [
+            "S_STATE",
+            "s_market_id",
+            "S_MARKET_ID"
+        ],
+        "ITEM": [
+            "I_COLOR"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_STATE"
+        ]
+    },
     "groupby_variables": {
-        "STORE_RETURNS" : [["SR_CUSTOMER_SK"], ["SR_STORE_SK"], ["SR_CUSTOMER_SK", "SR_STORE_SK"], ["*"]],
-        "CUSTOMER_ADDRESS": [["*"]],
-        "CUSTOMER_DEMOGRAPHICS": [["*"]],
-        "CALL_CENTER": [["*"]],
-        "CUSTOMER": [["*"]],
-        "WEB_SITE": [["*"]],
-        "HOUSEHOLD_DEMOGRAPHICS": [["*"]],
-        "WEB_PAGE": [["*"]],
-        "PROMOTION": [["*"]],
-        "CATALOG_PAGE": [["*"]],
-        "INVENTORY": [["*"]],
-        "CATALOG_RETURNS": [["*"]],
-        "DATE_DIM": [["*"]],
-        "WEB_RETURNS": [["*"]],
-        "WEB_SALES": [["*"]],
-        "CATALOG_SALES": [["*"]],
-        "STORE_SALES": [["*"]],
-        "WAREHOUSE": [["*"]],
-        "SHIP_MODE": [["*"]],
-        "TIME_DIM": [["*"]],
-        "REASON": [["*"]],
-        "INCOME_BAND": [["*"]],
-        "ITEM": [["*"]],
-        "STORE": [["*"]],
-        "CUSTOMER_TOTAL_RETURN" : [["*"], ["CTR_CUSTOMER_SK"]],
-        "STUB_TABLE_0" : [["*"], ["STUB_ATTRIBUTE_0"], ["STUB_ATTRIBUTE_1"]]
+        "STORE_RETURNS": [
+            [
+                "SR_CUSTOMER_SK"
+            ],
+            [
+                "SR_STORE_SK"
+            ],
+            [
+                "SR_CUSTOMER_SK",
+                "SR_STORE_SK"
+            ],
+            [
+                "*"
+            ]
+        ],
+        "CUSTOMER_ADDRESS": [
+            [
+                "*"
+            ],
+            [
+                "CA_STATE"
+            ]
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            [
+                "*"
+            ]
+        ],
+        "CALL_CENTER": [
+            [
+                "*"
+            ]
+        ],
+        "CUSTOMER": [
+            [
+                "*"
+            ],
+            [
+                "C_FIRST_NAME",
+                "C_LAST_NAME"
+            ],
+            [
+                "C_BIRTH_COUNTRY",
+                "C_CUSTOMER_ID",
+                "C_EMAIL_ADDRESS",
+                "C_FIRST_NAME",
+                "C_LAST_NAME",
+                "C_LOGIN",
+                "C_PREFERRED_CUST_FLAG"
+            ],
+            [
+                "C_BIRTH_COUNTRY",
+                "C_BIRTH_DAY",
+                "C_BIRTH_MONTH",
+                "C_BIRTH_YEAR",
+                "C_CUSTOMER_ID",
+                "C_EMAIL_ADDRESS",
+                "C_FIRST_NAME",
+                "C_LAST_NAME",
+                "C_LAST_REVIEW_DATE_SK",
+                "C_LOGIN",
+                "C_PREFERRED_CUST_FLAG",
+                "C_SALUTATION"
+            ]
+        ],
+        "WEB_SITE": [
+            [
+                "*"
+            ]
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            [
+                "*"
+            ]
+        ],
+        "WEB_PAGE": [
+            [
+                "*"
+            ]
+        ],
+        "PROMOTION": [
+            [
+                "*"
+            ]
+        ],
+        "CATALOG_PAGE": [
+            [
+                "*"
+            ]
+        ],
+        "INVENTORY": [
+            [
+                "*"
+            ]
+        ],
+        "CATALOG_RETURNS": [
+            [
+                "*"
+            ]
+        ],
+        "DATE_DIM": [
+            [
+                "*"
+            ],
+            [
+                "D_YEAR",
+                "D_MOY"
+            ],
+            [
+                "D_YEAR"
+            ]
+        ],
+        "WEB_RETURNS": [
+            [
+                "*"
+            ],
+            [
+                "WR_RETURNING_CUSTOMER_SK"
+            ]
+        ],
+        "WEB_SALES": [
+            [
+                "*"
+            ]
+        ],
+        "CATALOG_SALES": [
+            [
+                "*"
+            ]
+        ],
+        "STORE_SALES": [
+            [
+                "*"
+            ]
+        ],
+        "WAREHOUSE": [
+            [
+                "*"
+            ]
+        ],
+        "SHIP_MODE": [
+            [
+                "*"
+            ]
+        ],
+        "TIME_DIM": [
+            [
+                "*"
+            ]
+        ],
+        "REASON": [
+            [
+                "*"
+            ]
+        ],
+        "INCOME_BAND": [
+            [
+                "*"
+            ]
+        ],
+        "ITEM": [
+            [
+                "*"
+            ],
+            [
+                "I_COLOR",
+                "I_CURRENT_PRICE",
+                "I_MANAGER_ID",
+                "I_SIZE",
+                "I_UNITS"
+            ],
+            [
+                "I_CATEGORY",
+                "I_BRAND"
+            ]
+        ],
+        "STORE": [
+            [
+                "*"
+            ],
+            [
+                "S_STORE_NAME"
+            ],
+            [
+                "S_STATE",
+                "S_STORE_NAME"
+            ],
+            [
+                "S_STORE_NAME",
+                "S_COMPANY_NAME"
+            ]
+        ],
+        "CUSTOMER_TOTAL_RETURN": [
+            [
+                "*"
+            ],
+            [
+                "CTR_CUSTOMER_SK"
+            ]
+        ],
+        "STUB_TABLE_0": [
+            [
+                "*"
+            ],
+            [
+                "STUB_ATTRIBUTE_0"
+            ],
+            [
+                "STUB_ATTRIBUTE_1"
+            ]
+        ]
     },
     "range_predicate_variables": {},
     "fk_pk_joins_dict": {}
