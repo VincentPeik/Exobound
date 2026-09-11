@@ -618,7 +618,7 @@ def run_regular_lpbound():
     estimate_p_norms(**args_og_lp_bound)
 
 
-def estimate_query_with_subqueries(query: str, config):
+def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None):
     """estimates the cardinality of a query containing a subquery/CTE.
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
     2. estimate p-norms of all subqueries/CTEs
@@ -626,23 +626,24 @@ def estimate_query_with_subqueries(query: str, config):
     # TODO do it for each CTE and stuff later on
     query, _, _ = rename_cte_to_stubs(query)  # TODO add schema here, maybe
     print(query)
-    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config)
+    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder)
     norms_to_inject = {}
-    for col_sub_query, col_main_query in mapping_columns_subquery_to_main_query.items():
-        available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
-        # Kind of can't generate l0 norm for subquery (yet)
-        # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
-        # domain size statistics should be support size (which should also be the l0 norm).
+    for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
+        for col_main_query in col_main_query_list:
+            available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
+            # Kind of can't generate l0 norm for subquery (yet)
+            # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
+            # domain size statistics should be support size (which should also be the l0 norm).
 
-        # use l0 here in case there is a better estimate later on.
-        if 0 not in available_p_norms:
-            l0 = p_norms[col_sub_query][1]
-            p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
-        else:
-            p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
+            # use l0 here in case there is a better estimate later on.
+            if 0 not in available_p_norms:
+                l0 = p_norms[col_sub_query][1]
+                p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
+            else:
+                p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
 
-        col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
-        norms_to_inject[col_main_query] = p_norms_list
+            col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
+            norms_to_inject[col_main_query] = p_norms_list
     # remove the CTEs
     ast = parse_one(query)
     ast.args.pop("with", None)
@@ -650,18 +651,23 @@ def estimate_query_with_subqueries(query: str, config):
     for alias_node in ast.expressions:
         alias_node.set("alias", "")
     main_query = ast.sql()
-    # removing "AS" in the from clause
+    # removing "AS" in the from clause. E.g." t.title as t_itle" -> "t.title t_itle", which is the format Lpbound expects
     main_query = main_query.replace(" as ", " ")
     main_query = main_query.replace(" AS ", " ")
     print(main_query)
     print(norms_to_inject)
-    card_est, _ = estimate_p_norms(main_query, config, verbose=False, compute_p_norms=False,
-                                   injected_norms=norms_to_inject)
+
+    if dump_lp_folder:
+        dump_lp_file = dump_lp_folder + "main_query.lp"
+    else:
+        dump_lp_file = None
+    card_est, _ = estimate_p_norms(main_query, config, dump_lp_program_file=dump_lp_file, verbose=False,
+                                   compute_p_norms=False, injected_norms=norms_to_inject)
     print(card_est)
     return card_est
 
 
-def _estimate_subquery(query: str, config):
+def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None):
     """"""
     # TODO also need to insert CTEs' computed norms into other CTEs
     ast = parse_one(query)
@@ -680,7 +686,7 @@ def _estimate_subquery(query: str, config):
 
         # finding the columns we need norms for. Those are all columns used in other queries
         columns_to_compute_norms_for = []
-        mapping_columns_subquery_to_main_query: dict[AliasColPair, AliasColPair] = {}
+        mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
         for column in ast.find_all(exp.Column):
             if column.table in table_to_its_aliases[CTE_table_name]:
                 src_scope: Scope = scope_root.sources[
@@ -693,8 +699,13 @@ def _estimate_subquery(query: str, config):
                             # add the alias of the original table, i.e. as it is used inside the CTE where we compute the norms on
                             columns_to_compute_norms_for.append((og_table_name.upper(), og_attribute_name))
 
-                            mapping_columns_subquery_to_main_query[(og_table_name.upper(), og_attribute_name)] = (
-                                column.table.upper(), column.this.this)
+                            mapping_key = (og_table_name.upper(), og_attribute_name)
+                            tuple_to_add = (column.table.upper(), column.this.this)
+                            if mapping_key not in mapping_columns_subquery_to_list_main_query:
+                                mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
+
+                            else:
+                                mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
         # removing duplicates TODO might be suboptimal with mapping
         columns_to_compute_norms_for = list(set(columns_to_compute_norms_for))
         # remove aliases from select clause
@@ -704,8 +715,14 @@ def _estimate_subquery(query: str, config):
             alias_node.set("alias", "")
 
         subquery = ast_subquery.sql()
-        _, p_norms = estimate_p_norms(subquery, config, columns_to_compute_norms_for=columns_to_compute_norms_for)
-        return p_norms, mapping_columns_subquery_to_main_query
+        if dump_lp_folder:
+            dump_lp_file = dump_lp_folder + "sub_query.lp"
+        else:
+            dump_lp_file = None
+
+        _, p_norms = estimate_p_norms(subquery, config, dump_lp_program_file=dump_lp_file,
+                                      columns_to_compute_norms_for=columns_to_compute_norms_for)
+        return p_norms, mapping_columns_subquery_to_list_main_query
 
 
 def rename_cte_to_stubs(query: str, schema_data=None):
@@ -816,7 +833,7 @@ def extract_vars_to_update_schema(query, schema_path):
             "_")])  # TODO make sure this is only about actual tables, not given aliases??
         # exceptions:
         if table_shorthand == "dd":
-            #"date_dim" has only "d"
+            # "date_dim" has only "d"
             short_to_table_dict["d"] = table
         short_to_table_dict[table_shorthand] = table
 
@@ -922,7 +939,6 @@ def bring_sql_into_format(query, schema_data):
 
     if "distinct" not in query.lower():
         # converting group by variables into distinct select in both the main and sub queries
-        # TODO differentiate the case where there is no group by at all or no group by in a subquery / main query...
         query = query.replace("select ", "select DISTINCT ")
         query = query.replace("SELECT ", "SELECT DISTINCT ")
     ast = parse_one(query)
@@ -934,7 +950,7 @@ def bring_sql_into_format(query, schema_data):
     main_query_ast = ast
     main_query = main_query_ast.sql()
 
-    # TODO handling individually in case only one of the two has distinct
+    # handling individually in case only one of the two has distinct
     if "distinct" not in main_query.lower():
         # converting group by variables into distinct select
         main_query = main_query.replace("select ", "select DISTINCT ")
@@ -969,9 +985,8 @@ if __name__ == "__main__":
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
 
-        all_query_locations = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/"
-        query_id_to_run = "30"
-        query_location = all_query_locations + f"{query_id_to_run}.sql"
+        query_id_to_run = "4"
+        query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
         # shorted version with distinct instead of group-by
         with open(query_location, "r") as fd:
             query = fd.read()
@@ -991,7 +1006,8 @@ if __name__ == "__main__":
             enable_groupby=True,
         )
 
-        card_est = estimate_query_with_subqueries(query_compact, config)
+        lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
+        card_est = estimate_query_with_subqueries(query_compact, config, lp_folder)
         print(card_est)
         exit()
 
@@ -1003,12 +1019,12 @@ if __name__ == "__main__":
         build_benchmarks("tpcds", groupby=True)
 
     benchmarks_to_use = [
-        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
     for benchmark in benchmarks_to_use:
         if "gby" in benchmark:
             benchmark = benchmark.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
-            variant = "large"  # "small", "mixed", "large"
+            variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
         else:
