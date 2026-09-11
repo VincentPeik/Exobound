@@ -3,7 +3,7 @@ import re
 from lpbound.config.lpbound_config import LpBoundConfig
 
 # from lpbound.solver.lp_solver import run_solver
-from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
+from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query, fetch_statistics_for_query_conditioned_on_gby
 from lpbound.acyclic.stat_generator.main import create_lpbound_statistics
 from lpbound.solver.main import run_solver
 from lpbound.utils.types import AliasColPair
@@ -64,6 +64,12 @@ def estimate_p_norms(
                                                                         injected_norms=injected_norms,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool)
+    use_conditioned_on_gby_stats = True # TODO
+    if use_conditioned_on_gby_stats:
+        statistics_conditioned_on_group_by_columns = fetch_statistics_for_query_conditioned_on_gby(jg, config, injected_norms=injected_norms)
+    else:
+        statistics_conditioned_on_group_by_columns = None
+
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(
         jg,
@@ -77,6 +83,7 @@ def estimate_p_norms(
         compute_p_norms_fast=compute_p_norms_fast,
         timer=timer,
         columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
+        statistics_conditioned_on_group_by_columns=statistics_conditioned_on_group_by_columns
     )
 
     return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and

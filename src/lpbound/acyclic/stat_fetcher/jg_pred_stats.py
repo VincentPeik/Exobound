@@ -56,7 +56,8 @@ def _produce_predicate_norms_conditions(vertex: Vertex, join_graph: JoinGraph) -
     return predicate_conditions
 
 
-def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, join_graph: JoinGraph) -> str | None:
+def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, join_graph: JoinGraph,
+                                 condition_on_group_by_vars: bool = False) -> str | None:
     """
     Generate SQL to fetch predicate norms for a vertex's join column.
     Returns the SQL string or None if there are no predicates.
@@ -72,14 +73,15 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
     norm_table_name = "norms" if not join_graph.is_groupby else "norms_groupby"
     groupby_sql = ""
     if join_graph.is_groupby:
-        if len(vertex.groupby_vars) > 0:  # not *
+        if len(vertex.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
             groupby_vars_str = "|".join(ordered_non_dup_vars(vertex.groupby_vars))
             groupby_sql = f"AND groupby_vars_name = '{groupby_vars_str}'"
-            if join_column in vertex.groupby_vars:
-                # TODO currently only overwriting in the special case where join column == groupby var (or is one of the groupby vars)
-                groupby_sql = "AND groupby_vars_name = '*'"
         else:  # *
-            groupby_sql = "AND groupby_vars_name = '*'"
+            if condition_on_group_by_vars:
+                # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
+                return None
+            else:
+                groupby_sql = "AND groupby_vars_name = '*'"
 
     sql = None
     if len(predicate_conditions) > 0:
@@ -96,7 +98,8 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
 
 def fetch_predicate_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
-        injected_norms: dict[tuple[str, str], list[float]] | None = None) -> dict[tuple[str, str], list[float]]:
+        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False) -> \
+        dict[tuple[str, str], list[float]]:
     """
     Fetch predicate norms for all join columns.
     Returns a dictionary mapping (alias, column) to norm values.
@@ -104,7 +107,7 @@ def fetch_predicate_norms(
     statistics: Stats = {}
     for v in join_graph.vertices.values():
         for join_column in v.join_columns:
-            sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph)
+            sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph, condition_on_group_by_vars)
             if sql is not None:
                 # there are predicates
                 if injected_norms and (v.alias, join_column) in injected_norms:

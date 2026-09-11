@@ -16,7 +16,9 @@ def run_solver(
         compute_p_norms: bool = False,
         compute_p_norms_fast: bool = False,
         timer=None,
-        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None
+        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
+        statistics_conditioned_on_group_by_columns: Stats | None = None,
+
 ):
     join_pool_map = join_graph.join_pool_map
     join_pool_alias_map = join_graph.join_pool_alias_map
@@ -53,24 +55,26 @@ def run_solver(
                     compute_p_norms_fast=compute_p_norms_fast,
                     timer=timer,
                     overwrite_p=p,
-                    columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+                    columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
+                    statistics_conditioned_on_group_by_columns=statistics_conditioned_on_group_by_columns
                 )
                 p_norms[p] = solution
             return p_norms[1], p_norms
         else:
             return run_base_lp_solver(
-                        join_pool_map,
-                        join_pool_alias_map,
-                        aliases,
-                        statistics_dict,
-                        domain_size_statistics,
-                        demo_mode=demo_mode,
-                        dump_lp_program_file=dump_lp_program_file,
-                        verbose=verbose,
-                        compute_p_norms=compute_p_norms,
-                        compute_p_norms_fast=compute_p_norms_fast,
-                        timer=timer,
-                        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
-                    )
+                join_pool_map,
+                join_pool_alias_map,
+                aliases,
+                statistics_dict,
+                domain_size_statistics,
+                demo_mode=demo_mode,
+                dump_lp_program_file=dump_lp_program_file,
+                verbose=verbose,
+                compute_p_norms=compute_p_norms,
+                compute_p_norms_fast=compute_p_norms_fast,
+                timer=timer,
+                columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
+                statistics_conditioned_on_group_by_columns=statistics_conditioned_on_group_by_columns
+            )
     else:
         raise ValueError(f"Method {method} not supported")
