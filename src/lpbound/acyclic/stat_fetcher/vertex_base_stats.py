@@ -6,31 +6,35 @@ from lpbound.acyclic.stat_generator.sql_utils import ordered_non_dup_vars
 from lpbound.utils.sql_execution import execute_fetchone_sql
 
 
-def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int, is_groupby: bool) -> str:
+def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int, is_groupby: bool, condition_on_group_by_vars: bool = False) -> str:
     args = locals()
     # select which version of the _produce_base_norms_sql function to use
-    method_to_use = "fixed"  # "og", "fixed", "pred_inspired"
+    method_to_use = "fixed"  # "og", "fixed", "condition_on_group_by"
     # TODO maybe rename the functions/differentiations to the way they fetch the norms, so like og/max/groupby_specifying
     if not is_groupby:
         method_to_use = "og"
+    if condition_on_group_by_vars:
+        method_to_use = "condition_on_group_by"
+
 
     if method_to_use == "og":
         return _og_produce_base_norms_sql(**args)
     if method_to_use == "fixed":
         return _fixed_produce_base_norms_sql(**args)
-    if method_to_use == "pred_inspired":
-        return _pred_inspired_produce_base_norms_sql(**args)
-
+    if method_to_use == "condition_on_group_by":
+        return _condition_on_group_bys_produce_base_norms_sql(**args)
+    # TODO tidy up/simplify some more. And also TODO: actually integrate that stuff...
+    # TODO also make the fetch_predicate_norms and fetch_base_norms function work the same way
     raise ValueError(f"Unknown method: {method_to_use}")
 
 
 def _fixed_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int,
-                                  is_groupby: bool) -> str:
+                                  is_groupby: bool, condition_on_group_by_vars) -> str:
     """
     Generate SQL to get base norms for a join column.
     Returns the SQL string.
     """
-    # TODO only works for the norms_groupy table for now
+    # TODO only works for the norms_groupby table for now
     assert is_groupby
     select_clauses = ["max(l0)", "max(l1)"] + [f"POWER(max(l{p}), 1.0/{p})" for p in range(2, max_p + 1)] + [
         "max(l_inf)"]
@@ -45,7 +49,6 @@ def _fixed_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value
              AND join_var_name = '{join_column}'
              AND aggregator_name = 'NOPRED'
              AND {pred_value_id}"""
-
     pred_value_id = "pred_value_id == (" + f"""SELECT MIN(pred_value_id) FROM {norm_table_name}""" + base_constraints + ")"
 
     sql_statement = f"""-- base (prefix) norms for {vertex.relation_name}.{join_column}
@@ -57,7 +60,7 @@ def _fixed_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value
 
 
 def _og_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int,
-                               is_groupby: bool) -> str:
+                               is_groupby: bool, condition_on_group_by_vars) -> str:
     """
     Generate SQL to get base norms for a join column.
     Returns the SQL string.
@@ -80,8 +83,8 @@ def _og_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: i
              ;"""
 
 
-def _pred_inspired_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int,
-                                          is_groupby: bool) -> str:
+def _condition_on_group_bys_produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int,
+                                                   is_groupby: bool, condition_on_group_by_vars) -> str:
     """
     Generate SQL to get base norms for a join column.
     Returns the SQL string.
@@ -115,7 +118,8 @@ def _pred_inspired_produce_base_norms_sql(vertex: Vertex, join_column: str, pref
 
 def fetch_base_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str], list[float]], max_p: int,
-        injected_norms: dict[tuple[str, str], list[float]] | None = None) -> dict[tuple[str, str], list[float]]:
+        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False) -> dict[
+    tuple[str, str], list[float]]:
     """
     Fetch base norms for all join columns.
     This function modifies the provided statistics dictionary and returns it.
@@ -131,7 +135,7 @@ def fetch_base_norms(
             pool_id = join_graph.join_pool_map[(v.alias, join_column)]
             prefix_value = join_graph.join_pool_domain_size[pool_id]
 
-            sql = _produce_base_norms_sql(v, join_column, prefix_value, max_p, join_graph.is_groupby)
+            sql = _produce_base_norms_sql(v, join_column, prefix_value, max_p, join_graph.is_groupby, condition_on_group_by_vars)
             # print(sql)
             norms = execute_fetchone_sql(con, sql)
             assert norms is not None and len(norms) > 0
