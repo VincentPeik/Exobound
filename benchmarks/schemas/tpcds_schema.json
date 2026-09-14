@@ -639,6 +639,9 @@
                 "C_LOGIN",
                 "C_PREFERRED_CUST_FLAG",
                 "C_SALUTATION"
+            ],
+            [
+                "C_CUSTOMER_ID"
             ]
         ],
         "WEB_SITE": [
@@ -685,6 +688,10 @@
                 "D_MOY"
             ],
             [
+                "D_YEAR"
+            ],
+            [
+                "D_MOY",
                 "D_YEAR"
             ]
         ],
@@ -750,6 +757,10 @@
             [
                 "I_CATEGORY",
                 "I_BRAND"
+            ],
+            [
+                "I_BRAND",
+                "I_CATEGORY"
             ]
         ],
         "STORE": [
@@ -766,6 +777,10 @@
             [
                 "S_STORE_NAME",
                 "S_COMPANY_NAME"
+            ],
+            [
+                "S_COMPANY_NAME",
+                "S_STORE_NAME"
             ]
         ],
         "CUSTOMER_TOTAL_RETURN": [

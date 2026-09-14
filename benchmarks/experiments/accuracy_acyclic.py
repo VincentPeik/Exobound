@@ -969,7 +969,9 @@ def bring_sql_into_format(query, schema_data):
 
         subquery_ast = parse_one(
             subquery)  # TODO doesn't work because it is only the CTE rn, would need to remove the with part and/or manually add it back?
-    subquery_ast.args.pop("group", None)
+
+    subquery_ast_select_part = subquery_ast.find(exp.Select)
+    subquery_ast_select_part.args.pop("group", None)
 
     # re adding subquery
     main_query_ast.set("with", subquery_ast)
@@ -985,7 +987,7 @@ if __name__ == "__main__":
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
 
-        query_id_to_run = "4"
+        query_id_to_run = "1"
         query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
         # shorted version with distinct instead of group-by
         with open(query_location, "r") as fd:

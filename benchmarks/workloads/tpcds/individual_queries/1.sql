@@ -9,7 +9,7 @@ with customer_total_return as
             and d_year = 2000
           group by sr_customer_sk
                  , sr_store_sk)
-select c_customer_id
+select (c_customer_id) -- # needed to add parentheses here, as Lpbound expects 2 or more tokens (identifiers or parentheses) after a distinct clause
 from customer_total_return ctr1
    , store
    , customer
