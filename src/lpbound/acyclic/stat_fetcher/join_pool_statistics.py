@@ -46,13 +46,14 @@ def compute_join_pool_domain_size(
             if join_graph.join_pool_map[(v.alias, join_column)] != pool_id:
                 continue
 
-            sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
-            domain_size = execute_fetchone_sql(con, sql)
-            assert domain_size is not None and len(domain_size) > 0
-            l0 = domain_size[0]
-            if injected_norms:
-                if (v.alias, join_column) in injected_norms:
-                    l0 = injected_norms[(v.alias, join_column)][0]
+            if injected_norms and (v.alias, join_column) in injected_norms:
+                l0 = injected_norms[(v.alias, join_column)][0]
+            else:
+                sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
+                domain_size = execute_fetchone_sql(con, sql)
+                assert domain_size is not None and len(domain_size) > 0
+                l0 = domain_size[0]
+
             num_distinct_values.append(int(l0))
 
     min_value = min(num_distinct_values) if num_distinct_values else -1
