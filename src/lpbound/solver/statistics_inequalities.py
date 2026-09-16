@@ -11,7 +11,7 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 def add_statistics_inequalities(
         solver: pywraplp.Solver,
         lp_variables: dict[str, pywraplp.Variable],
-        statistics_dict: Stats,  # [(alias, join_column)] -> [lp_norm]
+        statistics_dict: Stats,  # [(alias, join_column, groupby_column)] -> [lp_norm]
         join_pool_map: dict[AliasColPair, int],
         join_pool_alias_map: dict[str, list[int]],
         verbose: bool = False,
@@ -21,7 +21,7 @@ def add_statistics_inequalities(
     counter = 1  # TODO fix the counter somehow or rename the statistics...
 
     for key, norms in statistics_dict.items():
-        alias, join_column = key
+        alias, join_column, groupby_column = key
         pool_id = join_pool_map[(alias, join_column)]
         alias_pool_ids = join_pool_alias_map[alias]
 
@@ -30,14 +30,10 @@ def add_statistics_inequalities(
         conditioned_on_var_entropy = alias_star_entropy
         join_variable_entropy = str(pool_id)
 
-        if use_conditioned_on_group_by_statistics and columns_to_compute_norms_for_to_join_pool:
-            # TODO check that all group by vars are in there? # -> fixed(?): only generate statistics if there are actually group by variables
-
-            group_by_columns = [col for (alias_key, col) in columns_to_compute_norms_for_to_join_pool.keys() if
-                                alias_key == alias]
-            if len(group_by_columns) == 0:
-                # no group by columns on this table alias
-                continue
+        if groupby_column != "*" and columns_to_compute_norms_for_to_join_pool:
+            group_by_columns = groupby_column.split("|")
+                #[col for (alias_key, col) in columns_to_compute_norms_for_to_join_pool.keys() if
+                #                alias_key == alias]
             group_by_pool_ids = [columns_to_compute_norms_for_to_join_pool[(alias, gby_col)] for gby_col in
                                  group_by_columns]
             group_by_vars_entropy = entropy([str(pool_id) for pool_id in group_by_pool_ids])

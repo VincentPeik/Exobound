@@ -37,8 +37,10 @@ def compute_join_pool_domain_size(
 
     # Get l0 norms from existing statistics
     for alias, col in alias_col_pairs:
-        if (alias, col) in statistics:
-            num_distinct_values.append(int(statistics[(alias, col)][0]))  # l0 norm
+        for (alias_key, col_key, gby_key) in statistics.keys():
+            # TODO double check what gby_key should be here? probably only "*" or containing "|"
+            if (alias, col) == (alias_key, col_key):
+                num_distinct_values.append(int(statistics[(alias, col, gby_key)][0]))  # l0 norm
 
     # Also get domain sizes from base tables
     for v in join_graph.vertices.values():

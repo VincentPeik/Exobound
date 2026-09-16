@@ -69,7 +69,7 @@ def run_base_lp_solver(
         verbose=verbose,
     )
 
-    # add the other statistics dict that is contidioned on the table's group-by variables
+    # add the other statistics dict that is conditioned on the table's group-by variables
     if statistics_conditioned_on_group_by_columns is not None:
         add_statistics_inequalities(
             solver,
@@ -146,22 +146,28 @@ def run_base_lp_solver(
         # TODO check if this changes anything
         groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
         sorted_groupby_pools = sorted(list(set(groupby_pools)))
-        combined_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
+        combined_gby_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
 
-        # objective_entropy += "_" + combined_var  # e.g. _0T_0MC_2_3_4
+        # objective_entropy += "_" + combined_gby_var  # e.g. _0T_0MC_2_3_4
 
         # objective_entropy += "_" + target_var
-        objective_entropy = combined_var
+        objective_entropy = combined_gby_var
 
         if verbose:
             print("updated objective entropy:", objective_entropy)
 
+        if not columns_to_compute_norms_for_to_join_pool:
+            # no columns to compute for -> probably a select * query
+            # -> just use any existing join pool
+            alias_col_pair, pool_id = list(join_pool_map.items())[0]
+            columns_to_compute_norms_for_to_join_pool = {alias_col_pair: pool_id}
+            print(columns_to_compute_norms_for_to_join_pool)
+            # TODO set/use some kind of flag that this is not a groupby query -> can't do all those nice groupby things like setting the objective to _2_3 or similar
+            raise NotImplementedError
         for col_to_compute_for in columns_to_compute_norms_for_to_join_pool.keys():
             p_norms[col_to_compute_for] = {}
-            if columns_to_compute_norms_for_to_join_pool:
-                target_var = str(columns_to_compute_norms_for_to_join_pool[col_to_compute_for])
-            else:
-                target_var = str(max(join_pool_map.values()))
+
+            target_var = str(columns_to_compute_norms_for_to_join_pool[col_to_compute_for])
 
             if overwrite_p:
                 ps_to_compute = [overwrite_p]
@@ -187,6 +193,7 @@ def run_base_lp_solver(
                         timer.add_time(time_after - time_before)
 
                     assert status == pywraplp.Solver.OPTIMAL
+
                     if status == pywraplp.Solver.OPTIMAL:
                         solution = float(solver.Objective().Value())
                         p_norms[col_to_compute_for][p] = 2 ** solution

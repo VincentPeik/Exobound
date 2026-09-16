@@ -1,3 +1,3 @@
 AliasColPair = tuple[str, str]  # (alias, column)
-Stats = dict[AliasColPair, list[float]]  # [(alias, join_column)] -> [lp_norm]
+Stats = dict[tuple[str, str, str], list[float]]  # [(alias, join_column, conditioned_groupby_column)] -> [lp_norm]
 DomainSizeStats = dict[str, int]  # [alias] -> domain_size
