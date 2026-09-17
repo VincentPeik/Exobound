@@ -67,8 +67,10 @@ def estimate_p_norms(
     use_conditioned_on_gby_stats = True # TODO
     if use_conditioned_on_gby_stats:
         statistics_conditioned_on_group_by_columns = fetch_statistics_for_query_conditioned_on_gby(jg, config, injected_norms=injected_norms)
-    else:
-        statistics_conditioned_on_group_by_columns = None
+        for keys in statistics_conditioned_on_group_by_columns.keys():
+            if keys in statistics:
+                assert False
+        statistics.update(statistics_conditioned_on_group_by_columns)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(
@@ -82,8 +84,7 @@ def estimate_p_norms(
         compute_p_norms=compute_p_norms,
         compute_p_norms_fast=compute_p_norms_fast,
         timer=timer,
-        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
-        statistics_conditioned_on_group_by_columns=statistics_conditioned_on_group_by_columns
+        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
     )
 
     return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and

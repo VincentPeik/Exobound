@@ -7,7 +7,7 @@ from lpbound.utils.sql_execution import execute_fetchone_sql
 
 
 def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int, max_p: int, is_groupby: bool,
-                            condition_on_group_by_vars: bool = False, groupby_vars_name_to_use = None) -> str:
+                            groupby_vars_name_to_use=None) -> str:
     select_clauses = (
             ["MIN(l0)", "MIN(l1)"] + [f"POWER(MIN(l{p}), 1.0/{p})" for p in range(2, max_p + 1)] + ["MIN(l_inf)"])
     select_clause_str = ", ".join(select_clauses)
@@ -51,9 +51,8 @@ def fetch_base_norms(
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
                 prefix_value = join_graph.join_pool_domain_size[pool_id]
 
-                use_single_gby_columns = True # TODO make function argument
+                use_single_gby_columns = True  # TODO make function argument
 
-                groupby_vars_name_to_use = None
                 if join_graph.is_groupby:
                     if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
                         if use_single_gby_columns:
@@ -61,21 +60,30 @@ def fetch_base_norms(
                         else:
                             groupby_vars_name_to_use = "|".join(ordered_non_dup_vars(v.groupby_vars))
                     else:  # *
-                        groupby_vars_name_to_use = "*"
+                        if condition_on_group_by_vars:
+                            # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
+                            continue
+                        else:
+                            groupby_vars_name_to_use = "*"
+                else:
+                    groupby_vars_name_to_use = None
 
                 sql = _produce_base_norms_sql(v, join_column, prefix_value, max_p, join_graph.is_groupby,
-                                              condition_on_group_by_vars, groupby_vars_name_to_use)
+                                              groupby_vars_name_to_use)
                 # print(sql)
                 norms = execute_fetchone_sql(con, sql)
                 assert norms is not None and len(norms) > 0
                 assert norms[0] is not None
 
+
+                if groupby_vars_name_to_use is None:
+                    groupby_vars_name_to_use = "*"
                 # outside the SQL tables, column names are lower case
-                groupby_column = groupby_column.lower()
+                groupby_vars_name_to_use = groupby_vars_name_to_use.lower()
 
                 # Take the MIN of these norms and existing norms
                 result_norms: list[float] = []
-                pred_norms = statistics.get((v.alias, join_column, groupby_column), None)
+                pred_norms = statistics.get((v.alias, join_column, groupby_vars_name_to_use), None)
 
                 for i in range(len(norms)):
                     if pred_norms is not None and i < len(pred_norms):
@@ -83,6 +91,6 @@ def fetch_base_norms(
                     else:
                         result_norms.append(norms[i])
 
-                statistics[(v.alias, join_column, groupby_column)] = result_norms
+                statistics[(v.alias, join_column, groupby_vars_name_to_use)] = result_norms
 
     return statistics

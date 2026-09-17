@@ -15,43 +15,34 @@ def add_statistics_inequalities(
         join_pool_map: dict[AliasColPair, int],
         join_pool_alias_map: dict[str, list[int]],
         verbose: bool = False,
-        use_conditioned_on_group_by_statistics: bool = False,
         columns_to_compute_norms_for_to_join_pool=None,
 ):
-    counter = 1  # TODO fix the counter somehow or rename the statistics...
+    counter = 1
 
     for key, norms in statistics_dict.items():
         alias, join_column, groupby_column = key
         pool_id = join_pool_map[(alias, join_column)]
         alias_pool_ids = join_pool_alias_map[alias]
 
-        # The entropy of the entire table, e.g. "T.*"
+        # The entropy of the entire table, e.g. "T.*" represented as like "0T_1_2"
         alias_star_entropy = entropy([str(pool_id) for pool_id in alias_pool_ids] + [f"0{alias}"])
         conditioned_on_var_entropy = alias_star_entropy
         join_variable_entropy = str(pool_id)
 
         if groupby_column != "*" and columns_to_compute_norms_for_to_join_pool:
-            group_by_columns = groupby_column.split("|")
-                #[col for (alias_key, col) in columns_to_compute_norms_for_to_join_pool.keys() if
-                #                alias_key == alias]
+            split_groupby_columns = groupby_column.split("|")
             group_by_pool_ids = [columns_to_compute_norms_for_to_join_pool[(alias, gby_col)] for gby_col in
-                                 group_by_columns]
+                                 split_groupby_columns]
             group_by_vars_entropy = entropy([str(pool_id) for pool_id in group_by_pool_ids])
             conditioned_on_var_entropy = group_by_vars_entropy
 
             if verbose:
-                print("using statics of degree sequences conditioned on the group by columns")
+                print(f"using statistics of degree sequences conditioned on the group by columns", split_groupby_columns)
 
         if verbose:
             print("")
-            if use_conditioned_on_group_by_statistics:
-                print(
-                    "group_by_vars_entropy: {conditioned_on_var_entropy}, join_variable_entropy: {join_variable_entropy}")
-            else:
-                print(
-                    f"alias_star_entropy: {conditioned_on_var_entropy}, join_variable_entropy: {join_variable_entropy}")
+            print(f"conditioned_on_var_entropy: {conditioned_on_var_entropy}, join_variable_entropy: {join_variable_entropy}")
 
-        statistics_ineq_type = "Statistics Ineq. cond. on gby" if use_conditioned_on_group_by_statistics else "Statistics Ineq."
 
         for p, norm in enumerate(norms):
             if p == 0:  # skip l0 norm
@@ -61,22 +52,22 @@ def add_statistics_inequalities(
                 constraint, contraint_id = (
                     lp_variables[conditioned_on_var_entropy] - lp_variables[join_variable_entropy] <= np.log2(
                         float(norm)),
-                    f"{statistics_ineq_type} {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm}) | inf | {alias}.{join_column}",
+                    f"Statistics Ineq. {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm}) | inf | {alias}.{join_column} | cond. on {groupby_column}",
                 )
                 if verbose:
                     print(
-                        f"{statistics_ineq_type} {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm})"
+                        f"Statistics Ineq. {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm}) cond. on {groupby_column}"
                     )
                 solver.Add(constraint, contraint_id)
             else:  # l1, l2, ...
                 constraint, contraint_id = (
                     p * lp_variables[conditioned_on_var_entropy] - (p - 1) * lp_variables[join_variable_entropy]
                     <= p * np.log2(float(norm)),
-                    f"{statistics_ineq_type} {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm}) | {p} | {alias}.{join_column}",
+                    f"Statistics Ineq. {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm}) | {p} | {alias}.{join_column} | cond. on {groupby_column}",
                 )
                 if verbose:
                     print(
-                        f"{statistics_ineq_type} {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm})"
+                        f"Statistics Ineq. {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm}) cond. on {groupby_column}"
                     )
                 solver.Add(constraint, contraint_id)
 

@@ -30,8 +30,7 @@ def run_base_lp_solver(
         compute_p_norms_fast: bool = False,
         timer=None,
         overwrite_p=None,
-        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
-        statistics_conditioned_on_group_by_columns: Stats | None = None
+        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
@@ -57,7 +56,7 @@ def run_base_lp_solver(
         verbose=False,
     )
     if verbose:
-        print(statistics_dict)
+        print("statistics_dict", statistics_dict)
 
     # add statistics inequalities
     add_statistics_inequalities(
@@ -67,20 +66,8 @@ def run_base_lp_solver(
         join_pool_map,
         join_pool_alias_map,
         verbose=verbose,
+        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
     )
-
-    # add the other statistics dict that is conditioned on the table's group-by variables
-    if statistics_conditioned_on_group_by_columns is not None:
-        add_statistics_inequalities(
-            solver,
-            lp_variables,
-            statistics_conditioned_on_group_by_columns,
-            join_pool_map,
-            join_pool_alias_map,
-            verbose=verbose,
-            use_conditioned_on_group_by_statistics=True,
-            columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
-        )
 
     if domain_size_statistics:
         add_domain_size_inequalities(

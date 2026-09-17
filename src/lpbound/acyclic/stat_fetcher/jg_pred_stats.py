@@ -57,7 +57,7 @@ def _produce_predicate_norms_conditions(vertex: Vertex, join_graph: JoinGraph) -
 
 
 def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, join_graph: JoinGraph,
-                                 condition_on_group_by_vars: bool = False, groupby_vars_name_to_use = None) -> str | None:
+                                 groupby_vars_name_to_use=None) -> str | None:
     """
     Generate SQL to fetch predicate norms for a vertex's join column.
     Returns the SQL string or None if there are no predicates.
@@ -103,7 +103,6 @@ def fetch_predicate_norms(
 
                 use_single_gby_columns = True  # TODO make function argument
 
-                groupby_vars_name_to_use = None
                 if join_graph.is_groupby:
                     if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
                         if use_single_gby_columns:
@@ -116,8 +115,11 @@ def fetch_predicate_norms(
                             continue
                         else:
                             groupby_vars_name_to_use = "*"
+                else:
+                    groupby_vars_name_to_use = None
 
-                sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph, condition_on_group_by_vars, groupby_vars_name_to_use)
+                sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph, groupby_vars_name_to_use)
+
                 if sql is not None:
                     # there are predicates
                     if injected_norms and (v.alias, join_column) in injected_norms:
@@ -128,9 +130,11 @@ def fetch_predicate_norms(
                     norms = execute_fetchone_sql(con, sql)
 
                     # outside the SQL tables, column names are lower case
-                    groupby_column = groupby_column.lower()
+                    if groupby_vars_name_to_use is None:
+                        groupby_vars_name_to_use = "*"
+                    groupby_vars_name_to_use = groupby_vars_name_to_use.lower()
 
-                    statistics[(v.alias, join_column, groupby_column)] = norms
+                    statistics[(v.alias, join_column, groupby_vars_name_to_use)] = norms
     return statistics
 
 
