@@ -683,34 +683,39 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
         if table.this == table_identifier:
             table_to_its_aliases[CTE_table_name].append(table.alias)
 
-    # finding the columns we need norms for. Those are all columns used in other queries
-    columns_to_compute_norms_for = []
     mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
     for column in ast.find_all(exp.Column):
+        # check for columns that are used in the main query.
         if column.table in table_to_its_aliases[CTE_table_name]:
             src_scope: Scope = scope_root.sources[
                 column.table]  # TODO check something like "src_scope == CTE.scope"
             for res in src_scope.walk():
+
                 if isinstance(res, exp.Alias):
                     if res.alias == column.this.this:
                         og_table_name = res.this.table
                         og_attribute_name = res.this.this.this
-                        # add the alias of the original table, i.e. as it is used inside the CTE where we compute the norms on
-                        columns_to_compute_norms_for.append((og_table_name.upper(), og_attribute_name))
-
                         mapping_key = (og_table_name.upper(), og_attribute_name)
                         tuple_to_add = (column.table.upper(), column.this.this)
                         if mapping_key not in mapping_columns_subquery_to_list_main_query:
                             mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
-
                         else:
                             mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
-    # removing duplicates TODO might be suboptimal with mapping
-    columns_to_compute_norms_for = list(set(columns_to_compute_norms_for))
-    # remove aliases from select clause
+
+
     ast_subquery = parse_one(subquery)
     select_node = ast_subquery.find(exp.Select)
-    for alias_node in select_node.expressions:
+
+    # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
+    # finding group by variables and then removing aliases from select clause
+    columns_to_compute_norms_for = []
+    for alias_node in select_node.args["expressions"]:
+        og_table_name = alias_node.this.table
+        og_attribute_name = alias_node.this.this.this
+        mapping_key = (og_table_name.upper(), og_attribute_name)
+        columns_to_compute_norms_for.append(mapping_key)
+
+        #remove the alias
         alias_node.set("alias", "")
 
     subquery = ast_subquery.sql()
@@ -737,7 +742,7 @@ def rename_cte_to_stubs(query: str, schema_data=None):
     # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
     for CTE in ast.find_all(
             exp.CTE):  # TODO also need subqueries -> potentially problematic because those are unnamed
-        # TODO subqueries in general need more handling
+        # TODO subqueries in general need special handling
         table_name = CTE.alias
         table_identifier = exp.to_identifier(table_name)
         stub_table_name = "stub_table_" + str(cur_stub)
@@ -979,7 +984,7 @@ if __name__ == "__main__":
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
 
-        query_id_to_run = "1"
+        query_id_to_run = "30"
         query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
         # shorted version with distinct instead of group-by
         with open(query_location, "r") as fd:
@@ -1002,7 +1007,7 @@ if __name__ == "__main__":
 
         lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
 
-        card_est = estimate_query_with_subqueries(query_compact, config, lp_folder, verbose=True)
+        card_est = estimate_query_with_subqueries(query_compact, config, lp_folder, verbose=False)
         print(card_est)
         exit()
 
