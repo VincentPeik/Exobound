@@ -160,6 +160,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         result_dictionary["loose_est_l" + str(p)] = norms_list
 
     result = pd.DataFrame(result_dictionary)
+    result.sort_values("QueryID", inplace=True)
 
     result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
 
@@ -312,6 +313,8 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=False)
 
+    result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
+
     wrote_once = False
     if workload_file == None:
         workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
@@ -361,16 +364,20 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
             query_identifier = f"{query_id}__{alias}__{column}"
             result = compute_true_norms_as_df(con, modified_benchmark_query, query_identifier)
 
-            result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
             if not wrote_once:
                 result.to_csv(result_path, index=False, mode="w", header=True)
                 wrote_once = True
             else:
                 result.to_csv(result_path, index=False, mode="a", header=False)
 
+    # sorting by QueryID to have consistent ordering with the estimations .csv
+    df = pd.read_csv(result_path)
+    df.sort_values("QueryID", inplace=True)
+    df.to_csv(result_path, index=False)
+
 
 def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False):
-    # loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm
+    """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
@@ -387,7 +394,6 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     row_numbers = range(len(true_norms_dict["QueryID"]))
     for i in row_numbers:
         query_id = true_norms_dict["QueryID"][i]
-
         if not np.absolute(
                 estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["l1"][i]) < 0.001 or not np.absolute(
             estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["loose_est_l1"][i]) < 0.001:
@@ -461,10 +467,11 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.figure()
 
     for i in row_numbers:
-        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], color="red",
-                    label="true norm")
+        query_id = true_norms_dict["QueryID"][i]
+        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values],
+                    label="true norm " + query_id)
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
-                    color="blue", label="estimated norm")
+                    label="estimated norm " + query_id)
 
     plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
     plt.yscale('log')
@@ -599,6 +606,7 @@ def estimate_tpcds_q1(verbose=True):
 
 
 joblight_gby_q_53 = "SELECT DISTINCT(mc.company_type_id, t.kind_id) FROM movie_companies AS mc, movie_info AS mi, title AS t WHERE mc.company_id = 22956 AND mi.info_type_id = 16 AND t.id = mc.movie_id AND t.production_year > 2010 AND t.id = mi.movie_id AND mc.company_type_id IS NOT NULL AND t.kind_id IS NOT NULL;"
+query_24a = "with ssales as (select c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size from store_sales , store_returns , store , item , customer , customer_address where ss_ticket_number = sr_ticket_number and ss_item_sk = sr_item_sk and ss_customer_sk = c_customer_sk and ss_item_sk = i_item_sk and ss_store_sk = s_store_sk and c_current_addr_sk = ca_address_sk and s_zip = ca_zip and s_market_id = 9 and i_color = 'turquoise' group by c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size) select c_last_name , c_first_name , s_store_name from ssales group by c_last_name , c_first_name , s_store_name order by c_last_name , c_first_name , s_store_name"
 tpcds_q1 = "WITH customer_total_return_new AS (SELECT DISTINCT sr.sr_customer_sk AS ctr_customer_sk, sr.sr_store_sk AS ctr_store_sk FROM store_returns sr, date_dim d WHERE sr.sr_returned_date_sk = d.d_date_sk and d.d_year = 2000) SELECT DISTINCT (ctr1.ctr_customer_sk) FROM customer_total_return_new ctr1, customer c, store s WHERE ctr1.ctr_customer_sk = c.c_customer_sk AND s.s_store_sk = ctr1.ctr_store_sk AND s.s_state = 'TN'"
 
 
@@ -618,177 +626,6 @@ def run_regular_lpbound():
     estimate_p_norms(**args_og_lp_bound)
 
 
-def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False):
-    """estimates the cardinality of a query containing a subquery/CTE.
-    1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
-    2. estimate p-norms of all subqueries/CTEs
-    3. Inject statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
-    # TODO do it for each CTE and stuff later on
-    query, _, _ = rename_cte_to_stubs(query)  # TODO add schema here, maybe
-    print(query)
-    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose)
-    norms_to_inject = {}
-    for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
-        for col_main_query in col_main_query_list:
-            available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
-            # Kind of can't generate l0 norm for subquery (yet)
-            # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
-            # domain size statistics should be support size (which should also be the l0 norm).
-
-            # use l0 here in case there is a better estimate later on.
-            if 0 not in available_p_norms:
-                l0 = p_norms[col_sub_query][1]
-                p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
-            else:
-                p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
-
-            col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
-            norms_to_inject[col_main_query] = p_norms_list
-    # remove the CTEs
-    ast = parse_one(query)
-    ast.args.pop("with", None)
-    # removing aliases TODO needed?
-    for alias_node in ast.expressions:
-        alias_node.set("alias", "")
-    main_query = ast.sql()
-    # removing "AS" in the from clause. E.g." title as t" -> "title t", which is the format Lpbound expects
-    main_query = main_query.replace(" as ", " ")
-    main_query = main_query.replace(" AS ", " ")
-
-    if dump_lp_folder:
-        dump_lp_file = dump_lp_folder + "main_query.lp"
-    else:
-        dump_lp_file = None
-    card_est, _ = estimate_p_norms(main_query, config, dump_lp_program_file=dump_lp_file, verbose=verbose,
-                                   compute_p_norms=False, injected_norms=norms_to_inject)
-    return card_est
-
-
-def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False) -> tuple[
-    dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
-    """"""
-    # TODO also need to insert CTEs' computed norms into other CTEs
-    ast = parse_one(query)
-    scope_root = build_scope(ast)
-    # for CTE in ast.find_all(exp.CTE): # TODO currently just supporting one CTE
-    CTE = ast.find(exp.CTE)
-    subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
-
-    table_to_its_aliases = {}
-    CTE_table_name = CTE.alias
-    table_identifier = exp.to_identifier(CTE_table_name)
-
-    table_to_its_aliases[CTE_table_name] = []
-    for table in ast.find_all(exp.Table):
-        if table.this == table_identifier:
-            table_to_its_aliases[CTE_table_name].append(table.alias)
-
-    mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
-    for column in ast.find_all(exp.Column):
-        # check for columns that are used in the main query.
-        if column.table in table_to_its_aliases[CTE_table_name]:
-            src_scope: Scope = scope_root.sources[
-                column.table]  # TODO check something like "src_scope == CTE.scope"
-            for res in src_scope.walk():
-
-                if isinstance(res, exp.Alias):
-                    if res.alias == column.this.this:
-                        og_table_name = res.this.table
-                        og_attribute_name = res.this.this.this
-                        mapping_key = (og_table_name.upper(), og_attribute_name)
-                        tuple_to_add = (column.table.upper(), column.this.this)
-                        if mapping_key not in mapping_columns_subquery_to_list_main_query:
-                            mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
-                        else:
-                            mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
-
-
-    ast_subquery = parse_one(subquery)
-    select_node = ast_subquery.find(exp.Select)
-
-    # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
-    # finding group by variables and then removing aliases from select clause
-    columns_to_compute_norms_for = []
-    for alias_node in select_node.args["expressions"]:
-        og_table_name = alias_node.this.table
-        og_attribute_name = alias_node.this.this.this
-        mapping_key = (og_table_name.upper(), og_attribute_name)
-        columns_to_compute_norms_for.append(mapping_key)
-
-        #remove the alias
-        alias_node.set("alias", "")
-
-    subquery = ast_subquery.sql()
-    if dump_lp_folder:
-        dump_lp_file = dump_lp_folder + "sub_query.lp"
-    else:
-        dump_lp_file = None
-    print(subquery)
-    _, p_norms = estimate_p_norms(subquery, config, verbose=verbose, dump_lp_program_file=dump_lp_file,
-                                  columns_to_compute_norms_for=columns_to_compute_norms_for)
-    return p_norms, mapping_columns_subquery_to_list_main_query
-
-
-def rename_cte_to_stubs(query: str, schema_data=None):
-    """"""
-    ast = parse_one(query)
-    if schema_data is not None:
-        schema_data = schema_data["relations"]
-    ast = qualify(ast, quote_identifiers=False, schema=schema_data)
-
-    CTE_to_stub = {}
-    cur_stub = 0
-    CTE_alias_to_stub_column = {}
-    # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
-    for CTE in ast.find_all(
-            exp.CTE):  # TODO also need subqueries -> potentially problematic because those are unnamed
-        # TODO subqueries in general need special handling
-        table_name = CTE.alias
-        table_identifier = exp.to_identifier(table_name)
-        stub_table_name = "stub_table_" + str(cur_stub)
-        stub_table_identifier = exp.to_identifier(stub_table_name)
-        CTE_to_stub[table_name] = stub_table_name
-        cur_stub += 1
-
-        # renaming the CTE
-        CTE.set("alias", stub_table_identifier)
-
-        # renaming all usages of the CTE
-        for table_occurrence in ast.find_all(exp.Table):
-            if table_occurrence.this == table_identifier:
-                table_occurrence.set("this", stub_table_identifier)
-
-        CTE_alias_to_stub_column[table_name] = {}
-        cur_column_stub = 0
-        all_aliases = list(CTE.find(exp.Select).find_all(exp.Alias))
-
-        for attr_alias in all_aliases:
-            given_alias = attr_alias.alias
-            alias_identifier = exp.to_identifier(given_alias)
-            # TODO should really make more clear what exactly is fetched by each call (.this/.alias/.this.this/etc.) in this function (all functions with sqlglot ast)
-
-            stub_attribute_name = "stub_attribute_" + str(cur_column_stub)
-            stub_identifier = exp.to_identifier(stub_attribute_name)
-
-            CTE_alias_to_stub_column[table_name][given_alias] = stub_attribute_name
-            cur_column_stub += 1
-
-            # renaming the attribute alias
-            attr_alias.set("alias", stub_identifier)
-
-            # renaming all usages of the attribute in the main query
-            main_query_ast = ast
-            subquery_ast = main_query_ast.args.pop("with", None)
-            for attribute_occurrence in main_query_ast.find_all(exp.Column):
-                if attribute_occurrence.this == alias_identifier:
-                    attribute_occurrence.this.set("this", stub_identifier)
-
-            main_query_ast.set("with", subquery_ast)
-            ast = main_query_ast
-    return ast.sql(), CTE_to_stub, CTE_alias_to_stub_column
-
-
-query_24a = "with ssales as (select c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size from store_sales , store_returns , store , item , customer , customer_address where ss_ticket_number = sr_ticket_number and ss_item_sk = sr_item_sk and ss_customer_sk = c_customer_sk and ss_item_sk = i_item_sk and ss_store_sk = s_store_sk and c_current_addr_sk = ca_address_sk and s_zip = ca_zip and s_market_id = 9 and i_color = 'turquoise' group by c_last_name , c_first_name , s_store_name , ca_state , s_state , i_color , i_current_price , i_manager_id , i_units , i_size) select c_last_name , c_first_name , s_store_name from ssales group by c_last_name , c_first_name , s_store_name order by c_last_name , c_first_name , s_store_name"
 
 
 def _extract_join_vars_group_by_vars(query):
@@ -978,20 +815,27 @@ def bring_sql_into_format(full_query, schema_data):
 
 
 if __name__ == "__main__":
-    run_tpcds_handling = True
+    # enable once to build benchmarks
+    rebuild_benchmarks = False
+    if rebuild_benchmarks:
+        build_benchmarks("joblight", groupby=True)
+        # build_benchmarks("jobrange", groupby=True)
+        build_benchmarks("tpcds", groupby=True)
+        build_benchmarks("tpcds", groupby=False)
+
+    run_tpcds_handling = False
     if run_tpcds_handling:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
 
-        query_id_to_run = "30"
+        query_id_to_run = "4"
         query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
         # shorted version with distinct instead of group-by
         with open(query_location, "r") as fd:
             query = fd.read()
         print(query)
         extract_vars_to_update_schema(query, schema_path)
-
         query_compact = bring_sql_into_format(query, schema_data)
 
         # build_benchmarks("tpcds")
@@ -1007,17 +851,9 @@ if __name__ == "__main__":
 
         lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
 
-        card_est = estimate_query_with_subqueries(query_compact, config, lp_folder, verbose=False)
+        card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False)
         print(card_est)
         exit()
-
-    # enable once to build benchmarks
-    rebuild_benchmarks = False
-    if rebuild_benchmarks:
-        build_benchmarks("joblight", groupby=True)
-        # build_benchmarks("jobrange", groupby=True)
-        build_benchmarks("tpcds", groupby=True)
-        build_benchmarks("tpcds", groupby=False)
 
     benchmarks_to_use = [
         "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
