@@ -1,5 +1,7 @@
 import re
 
+from lpbound.solver import subquery_handling
+
 from lpbound.config.lpbound_config import LpBoundConfig
 
 # from lpbound.solver.lp_solver import run_solver
@@ -46,6 +48,12 @@ def estimate_p_norms(
         columns_to_compute_norms_for: list[AliasColPair] | None = None,
         injected_norms: dict[tuple[str, str], list[float]] | None = None,
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
+
+    # handle subqueries(CTEs)
+    if "with" in input_query_sql.lower():
+        # pass arguments to the subquery handling
+        subquery_handling.estimate_query_with_subqueries(**(locals()))
+
     # handle groupby queries
     query_sql = input_query_sql
     if "*" in input_query_sql:  # convert the * to COUNT(*)
@@ -87,8 +95,7 @@ def estimate_p_norms(
         columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
     )
 
-    return estimation, p_norms  # TODO could make a new function estimate_p_norm() that returns estimation and
-    # TODO p_norm and turn estimate() that just calls estimate_p_norm with compute_p_norms = False and extracts and returns just the estimate
+    return estimation, p_norms
 
 
 def build_lpbound_statistics(lpbound_config: LpBoundConfig) -> dict[str, float]:

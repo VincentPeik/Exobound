@@ -1,0 +1,183 @@
+from lpbound.utils.types import AliasColPair
+
+from lpbound.config.lpbound_config import LpBoundConfig
+from lpbound.config.paths import LpBoundPaths
+from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate_p_norms
+
+import sqlglot
+from sqlglot import parse_one, exp
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer import build_scope, Scope
+
+
+def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False):
+    """estimates the cardinality of a query containing a subquery/CTE.
+    1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
+    2. estimate p-norms of all subqueries/CTEs
+    3. Inject the computed statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
+    # TODO do it for each CTE and stuff later on
+    query, _, _ = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
+    print(query)
+    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose)
+
+    norms_to_inject = {}
+    for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
+        for col_main_query in col_main_query_list:
+            available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
+            # Kind of can't generate l0 norm for subquery (yet)
+            # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
+            # domain size statistics should be support size (which should also be the l0 norm).
+
+            # use l0 here in case there is a better estimate later on.
+            if 0 not in available_p_norms:
+                l0 = p_norms[col_sub_query][1]
+                p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
+            else:
+                p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
+
+            col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
+            norms_to_inject[col_main_query] = p_norms_list
+    # remove the CTEs
+    ast = parse_one(query)
+    ast.args.pop("with", None)
+    # removing aliases
+    for alias_node in ast.expressions:
+        alias_node.set("alias", "")
+    main_query = ast.sql()
+    # removing "AS" in the from clause. E.g." title as t" -> "title t", which is the format Lpbound expects
+    main_query = main_query.replace(" as ", " ")
+    main_query = main_query.replace(" AS ", " ")
+
+    if dump_lp_folder:
+        dump_lp_file = dump_lp_folder + "main_query.lp"
+    else:
+        dump_lp_file = None
+
+    card_est, _ = estimate_p_norms(main_query, config, dump_lp_program_file=dump_lp_file, verbose=verbose,
+                                   compute_p_norms=False, injected_norms=norms_to_inject)
+    return card_est
+
+
+def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False) -> tuple[
+    dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
+    """"""
+    # TODO also need to insert CTEs' computed norms into other CTEs
+    ast = parse_one(query)
+    scope_root = build_scope(ast)
+    # for CTE in ast.find_all(exp.CTE): # TODO currently just supporting one CTE
+    CTE = ast.find(exp.CTE)
+    subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
+
+    table_to_its_aliases = {}
+    CTE_table_name = CTE.alias
+    table_identifier = exp.to_identifier(CTE_table_name)
+
+    table_to_its_aliases[CTE_table_name] = []
+    for table in ast.find_all(exp.Table):
+        if table.this == table_identifier:
+            table_to_its_aliases[CTE_table_name].append(table.alias)
+
+    mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
+    for column in ast.find_all(exp.Column):
+        # check for columns that are used in the main query.
+        if column.table in table_to_its_aliases[CTE_table_name]:
+            src_scope: Scope = scope_root.sources[
+                column.table]  # TODO check something like "src_scope == CTE.scope"
+            for res in src_scope.walk():
+
+                if isinstance(res, exp.Alias):
+                    if res.alias == column.this.this:
+                        og_table_name = res.this.table
+                        og_attribute_name = res.this.this.this
+                        mapping_key = (og_table_name.upper(), og_attribute_name)
+                        tuple_to_add = (column.table.upper(), column.this.this)
+                        if mapping_key not in mapping_columns_subquery_to_list_main_query:
+                            mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
+                        else:
+                            mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
+
+    ast_subquery = parse_one(subquery)
+    select_node = ast_subquery.find(exp.Select)
+
+    # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
+    # finding group by variables and then removing aliases from select clause
+    columns_to_compute_norms_for = []
+    for alias_node in select_node.args["expressions"]:
+        og_table_name = alias_node.this.table
+        og_attribute_name = alias_node.this.this.this
+        mapping_key = (og_table_name.upper(), og_attribute_name)
+        columns_to_compute_norms_for.append(mapping_key)
+
+        # remove the alias
+        alias_node.set("alias", "")
+
+    subquery = ast_subquery.sql()
+    if dump_lp_folder:
+        dump_lp_file = dump_lp_folder + "sub_query.lp"
+    else:
+        dump_lp_file = None
+    if verbose:
+        print(subquery)
+
+    _, p_norms = estimate_p_norms(subquery, config, verbose=verbose, dump_lp_program_file=dump_lp_file,
+                                  columns_to_compute_norms_for=columns_to_compute_norms_for)
+    return p_norms, mapping_columns_subquery_to_list_main_query
+
+
+def _rename_cte_to_stubs(query: str, schema_data=None):
+    """"""
+    ast = parse_one(query)
+    if schema_data is not None:
+        schema_data = schema_data["relations"]
+    ast = qualify(ast, quote_identifiers=False, schema=schema_data)
+
+    CTE_to_stub = {}
+    cur_stub = 0
+    CTE_alias_to_stub_column = {}
+    # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
+    for CTE in ast.find_all(
+            exp.CTE):  # TODO also need subqueries -> potentially problematic because those are unnamed
+        # TODO subqueries in general need special handling
+        table_name = CTE.alias
+        table_identifier = exp.to_identifier(table_name)
+        stub_table_name = "stub_table_" + str(cur_stub)
+        stub_table_identifier = exp.to_identifier(stub_table_name)
+        CTE_to_stub[table_name] = stub_table_name
+        cur_stub += 1
+
+        # renaming the CTE
+        CTE.set("alias", stub_table_identifier)
+
+        # renaming all usages of the CTE
+        for table_occurrence in ast.find_all(exp.Table):
+            if table_occurrence.this == table_identifier:
+                table_occurrence.set("this", stub_table_identifier)
+
+        CTE_alias_to_stub_column[table_name] = {}
+        cur_column_stub = 0
+        all_aliases = list(CTE.find(exp.Select).find_all(exp.Alias))
+
+        for attr_alias in all_aliases:
+            given_alias = attr_alias.alias
+            alias_identifier = exp.to_identifier(given_alias)
+            # TODO should make more clear what exactly is fetched by each call (.this/.alias/.this.this/etc.) in this function (all functions with sqlglot ast)
+
+            stub_attribute_name = "stub_attribute_" + str(cur_column_stub)
+            stub_identifier = exp.to_identifier(stub_attribute_name)
+
+            CTE_alias_to_stub_column[table_name][given_alias] = stub_attribute_name
+            cur_column_stub += 1
+
+            # renaming the attribute alias
+            attr_alias.set("alias", stub_identifier)
+
+            # renaming all usages of the attribute in the main query
+            main_query_ast = ast
+            subquery_ast = main_query_ast.args.pop("with", None)
+            for attribute_occurrence in main_query_ast.find_all(exp.Column):
+                if attribute_occurrence.this == alias_identifier:
+                    attribute_occurrence.this.set("this", stub_identifier)
+
+            main_query_ast.set("with", subquery_ast)
+            ast = main_query_ast
+    return ast.sql(), CTE_to_stub, CTE_alias_to_stub_column
