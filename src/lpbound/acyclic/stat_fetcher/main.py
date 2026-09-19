@@ -17,17 +17,25 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                                injected_norms: dict[tuple[str, str], list[float]] | None = None,
                                columns_to_compute_norms_for: list[AliasColPair] | None = None,
-                               mapping_container: dict[AliasColPair, int] | None | None = None) -> tuple[
+                               mapping_container: dict[AliasColPair, int] | None | None = None,
+                               include_stats_conditioned_on_gby: bool = False) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
     """
-    # TODO would be nice as kind of input sanitation. From here on out the code should only use table aliases and column names in upper case, but it would still clash with outer stuff relying on the old names...
-    # if columns_to_compute_norms_for:
-    #    for pair in columns_to_compute_norms_for:
-    #        assert pair[0] == pair[0].upper()
-    #        print(pair)
-    #        assert pair[1] == pair[1].upper()
+
+    # handle groupby queries
+    query = query
+    if "*" in query:  # convert the * to COUNT(*)
+        if "COUNT(*)" not in query and "count(*)" not in query:
+            query_sql = query.replace("*", "COUNT(*)")
+    else:
+        assert "DISTINCT" in query  # the query must have DISTINCT
+    # is_groupby_query = "DISTINCT" in query_sql
+    # if is_groupby_query:
+    #     # replace the DISTINCT(...) with COUNT(DISTINCT(...))
+    #     query_sql = _add_count_to_distinct(query_sql)
+
     schema_data: BenchmarkSchema = load_benchmark_schema(config)
     con: DuckDBPyConnection = DatabaseManager(schema_data).create_or_load_db(read_only=True)
 
@@ -50,6 +58,10 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
 
     # Use the standalone fetch_statistics function
     statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)
+
+    if include_stats_conditioned_on_gby:
+        statistics_conditioned_on_group_by_columns = fetch_statistics_for_query_conditioned_on_gby(jg, config, injected_norms=injected_norms)
+        statistics.update(statistics_conditioned_on_group_by_columns)
 
     domain_size_statistics: DomainSizeStats = {}
     if jg.is_groupby:

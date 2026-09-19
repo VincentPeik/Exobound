@@ -626,8 +626,6 @@ def run_regular_lpbound():
     estimate_p_norms(**args_og_lp_bound)
 
 
-
-
 def _extract_join_vars_group_by_vars(query):
     ast = parse_one(query)
     group_by_column_sets = []
@@ -823,36 +821,36 @@ if __name__ == "__main__":
         build_benchmarks("tpcds", groupby=True)
         build_benchmarks("tpcds", groupby=False)
 
-    run_tpcds_handling = False
+    run_tpcds_handling = True
     if run_tpcds_handling:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
+        query_ids_to_process = [1, 30]
+        for query_id_to_run in query_ids_to_process:
+            query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
+            # shorted version with distinct instead of group-by
+            with open(query_location, "r") as fd:
+                query = fd.read()
+            print(query)
+            extract_vars_to_update_schema(query, schema_path)
+            query_compact = bring_sql_into_format(query, schema_data)
 
-        query_id_to_run = "4"
-        query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
-        # shorted version with distinct instead of group-by
-        with open(query_location, "r") as fd:
-            query = fd.read()
-        print(query)
-        extract_vars_to_update_schema(query, schema_path)
-        query_compact = bring_sql_into_format(query, schema_data)
+            # build_benchmarks("tpcds")
+            # TODO automate creating those stub tables?
 
-        # build_benchmarks("tpcds")
-        # TODO automate creating those stub tables?
+            config = LpBoundConfig(
+                benchmark_name="tpcds",
+                num_mcvs=5000,
+                num_buckets=128,
+                p_max=10,
+                enable_groupby=True,
+            )
 
-        config = LpBoundConfig(
-            benchmark_name="tpcds",
-            num_mcvs=5000,
-            num_buckets=128,
-            p_max=10,
-            enable_groupby=True,
-        )
+            lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
 
-        lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
-
-        card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False)
-        print(card_est)
+            card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False)
+            print(card_est)
         exit()
 
     benchmarks_to_use = [

@@ -1,24 +1,26 @@
+from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
+from lpbound.solver.main import run_solver
 from lpbound.utils.types import AliasColPair
 
 from lpbound.config.lpbound_config import LpBoundConfig
-from lpbound.config.paths import LpBoundPaths
-from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate_p_norms
 
-import sqlglot
 from sqlglot import parse_one, exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer import build_scope, Scope
 
 
-def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False):
+def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
+                                   include_stats_conditioned_on_gby: bool = False):
     """estimates the cardinality of a query containing a subquery/CTE.
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
     2. estimate p-norms of all subqueries/CTEs
     3. Inject the computed statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
     # TODO do it for each CTE and stuff later on
     query, _, _ = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
-    print(query)
-    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose)
+    if verbose:
+        print(query)
+    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose,
+                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
 
     norms_to_inject = {}
     for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
@@ -49,16 +51,34 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     main_query = main_query.replace(" AS ", " ")
 
     if dump_lp_folder:
-        dump_lp_file = dump_lp_folder + "main_query.lp"
+        dump_lp_program_file = dump_lp_folder + "main_query.lp"
     else:
-        dump_lp_file = None
+        dump_lp_program_file = None
 
-    card_est, _ = estimate_p_norms(main_query, config, dump_lp_program_file=dump_lp_file, verbose=verbose,
-                                   compute_p_norms=False, injected_norms=norms_to_inject)
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query, config,
+                                                                        injected_norms=norms_to_inject,
+                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+
+    # TODO check if we can inject norms here again? -> Probably not because we need them for the prefix trick, etc.
+
+    method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
+    card_est, _ = run_solver(
+        jg,
+        statistics,
+        domain_size_statistics,
+        method=method,
+        demo_mode=False,
+        dump_lp_program_file=dump_lp_program_file,
+        verbose=verbose,
+        compute_p_norms=False,
+        compute_p_norms_fast=False,
+    )
+
     return card_est
 
 
-def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False) -> tuple[
+def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
+                       include_stats_conditioned_on_gby: bool = False) -> tuple[
     dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
     """"""
     # TODO also need to insert CTEs' computed norms into other CTEs
@@ -113,14 +133,32 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
 
     subquery = ast_subquery.sql()
     if dump_lp_folder:
-        dump_lp_file = dump_lp_folder + "sub_query.lp"
+        dump_lp_program_file = dump_lp_folder + "sub_query.lp"
     else:
-        dump_lp_file = None
+        dump_lp_program_file = None
     if verbose:
         print(subquery)
 
-    _, p_norms = estimate_p_norms(subquery, config, verbose=verbose, dump_lp_program_file=dump_lp_file,
-                                  columns_to_compute_norms_for=columns_to_compute_norms_for)
+    columns_to_compute_norms_for_to_join_pool = {}
+
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
+                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+
+    method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
+    estimation, p_norms = run_solver(
+        jg,
+        statistics,
+        domain_size_statistics,
+        method=method,
+        demo_mode=False,
+        dump_lp_program_file=dump_lp_program_file,
+        verbose=verbose,
+        compute_p_norms=True,
+        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+    )
+
     return p_norms, mapping_columns_subquery_to_list_main_query
 
 
