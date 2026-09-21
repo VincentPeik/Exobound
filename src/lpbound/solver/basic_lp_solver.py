@@ -148,7 +148,6 @@ def run_base_lp_solver(
             # -> just use any existing join pool
             alias_col_pair, pool_id = list(join_pool_map.items())[0]
             columns_to_compute_norms_for_to_join_pool = {alias_col_pair: pool_id}
-            print(columns_to_compute_norms_for_to_join_pool)
             # TODO set/use some kind of flag that this is not a groupby query -> can't do all those nice groupby things like setting the objective to _2_3 or similar
             raise NotImplementedError
         for col_to_compute_for in columns_to_compute_norms_for_to_join_pool.keys():
@@ -230,7 +229,8 @@ def run_base_lp_solver(
                 f"value of new pool({target_var}) for {str(col_to_compute_for)}: {lp_variables[target_var].solution_value()}")
 
     if compute_p_norms or compute_p_norms_fast:
-        print(p_norms)
+        if verbose:
+            print("resulting p-norms",p_norms)
         one_column = list(p_norms.keys())[0]
         solution_cardinality = p_norms[one_column][1]
         return solution_cardinality, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"

@@ -89,7 +89,8 @@ def _produce_predicate_norms_sql(vertex: Vertex, join_column: str, max_p: int, j
 
 def fetch_predicate_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
-        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False) -> \
+        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False,
+        condition_on_single_gby_columns: bool = False) -> \
         dict[tuple[str, str, str], list[float]]:
     """
     Fetch predicate norms for all join columns.
@@ -102,11 +103,10 @@ def fetch_predicate_norms(
             for groupby_column in groupby_vars:
 
                 # TODO code duplicate, maybe could move this up into the general stats fetching function
-                use_single_gby_columns = True  # TODO make function argument
-
+                # TODO move into some small extra function: determine group by conditioning(). but doesn't work bc this is inside a loop here and we need indiivual (per vertex) checks
                 if join_graph.is_groupby:
                     if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
-                        if use_single_gby_columns:
+                        if condition_on_single_gby_columns:
                             groupby_vars_name_to_use = groupby_column
                         else:
                             groupby_vars_name_to_use = "|".join(ordered_non_dup_vars(v.groupby_vars))

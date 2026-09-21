@@ -32,7 +32,8 @@ def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int,
 
 def fetch_base_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str, str], list[float]], max_p: int,
-        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False) -> \
+        injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False,
+        condition_on_single_gby_columns: bool = False) -> \
         dict[tuple[str, str, str], list[float]]:
     """
     Fetch base norms for all join columns.
@@ -51,11 +52,9 @@ def fetch_base_norms(
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
                 prefix_value = join_graph.join_pool_domain_size[pool_id]
 
-                use_single_gby_columns = False  # TODO make function argument
-
                 if join_graph.is_groupby:
                     if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
-                        if use_single_gby_columns:
+                        if condition_on_single_gby_columns:
                             groupby_vars_name_to_use = groupby_column
                         else:
                             groupby_vars_name_to_use = "|".join(ordered_non_dup_vars(v.groupby_vars))
@@ -73,8 +72,7 @@ def fetch_base_norms(
                 # print(sql)
                 norms = execute_fetchone_sql(con, sql)
                 assert norms is not None and len(norms) > 0
-                assert any(norms) #  checks for each norm not None
-
+                assert any(norms)  # checks for each norm not None
 
                 if groupby_vars_name_to_use is None:
                     groupby_vars_name_to_use = "*"

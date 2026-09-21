@@ -31,10 +31,13 @@ def estimate(
         config: LpBoundConfig,
         dump_lp_program_file: str | None = None,
         verbose: bool = False,
-        include_stats_conditioned_on_gby=True
+        include_stats_conditioned_on_gby=True,
+        condition_on_single_gby_columns: bool = False
 ) -> float:
     card_estimate, _ = estimate_p_norms(input_query_sql, config, dump_lp_program_file=dump_lp_program_file,
-                                        verbose=verbose, compute_p_norms=False, include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+                                        verbose=verbose, compute_p_norms=False,
+                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
     return card_estimate
 
 
@@ -48,7 +51,8 @@ def estimate_p_norms(
         timer=None,
         columns_to_compute_norms_for: list[AliasColPair] | None = None,
         injected_norms: dict[tuple[str, str], list[float]] | None = None,
-        include_stats_conditioned_on_gby=True  # TODO also do an argument for condition on single group_bys only
+        include_stats_conditioned_on_gby=True,
+        condition_on_single_gby_columns: bool = False
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # TODO could kind of remove the estimate_p_norms function again, as it is only used by the subquery_estimator
     # handle CTEs
@@ -56,8 +60,12 @@ def estimate_p_norms(
         # pass arguments to the subquery handling function
         dump_lp_folder = dump_lp_program_file.split(".")[0] if dump_lp_program_file else None
         # TODO can't get LP-Norms of main query yet, though it should be an easy fix
-        cardinality_estimate, p_norms = subquery_handling.estimate_query_with_subqueries(query=input_query_sql, config=config,
-                                                                dump_lp_folder=dump_lp_folder, verbose=verbose, compute_p_norms=compute_p_norms, include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+        cardinality_estimate, p_norms = subquery_handling.estimate_query_with_subqueries(query=input_query_sql,
+                                                                                         config=config,
+                                                                                         dump_lp_folder=dump_lp_folder,
+                                                                                         verbose=verbose,
+                                                                                         compute_p_norms=compute_p_norms,
+                                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
         return cardinality_estimate, p_norms
 
     columns_to_compute_norms_for_to_join_pool = {}
@@ -66,7 +74,8 @@ def estimate_p_norms(
                                                                         injected_norms=injected_norms,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool,
-                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(

@@ -11,7 +11,8 @@ from sqlglot.optimizer import build_scope, Scope
 
 def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
                                    compute_p_norms: bool = False,
-                                   include_stats_conditioned_on_gby: bool = False):
+                                   include_stats_conditioned_on_gby: bool = False,
+                                   condition_on_single_gby_columns: bool = False):
     """estimates the cardinality of a query containing a subquery/CTE.
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
     2. estimate p-norms of all subqueries/CTEs
@@ -21,7 +22,8 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     if verbose:
         print(query)
     p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose,
-                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                         condition_on_single_gby_columns=condition_on_single_gby_columns)
 
     norms_to_inject = {}
     for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
@@ -78,7 +80,8 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
                                                                         injected_norms=norms_to_inject,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool,
-                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
 
@@ -99,8 +102,9 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
 
 
 def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
-                       include_stats_conditioned_on_gby: bool = False) -> tuple[
-    dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
+                       include_stats_conditioned_on_gby: bool = False, condition_on_single_gby_columns: bool = False) -> \
+        tuple[
+            dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
     """"""
     # TODO also need to insert CTEs' computed norms into other CTEs
     ast = parse_one(query)
@@ -165,7 +169,8 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool,
-                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
 
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
     estimation, p_norms = run_solver(

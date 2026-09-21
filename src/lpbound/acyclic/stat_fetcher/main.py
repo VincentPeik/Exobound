@@ -18,7 +18,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                                injected_norms: dict[tuple[str, str], list[float]] | None = None,
                                columns_to_compute_norms_for: list[AliasColPair] | None = None,
                                mapping_container: dict[AliasColPair, int] | None | None = None,
-                               include_stats_conditioned_on_gby: bool = False) -> tuple[
+                               include_stats_conditioned_on_gby: bool = False, condition_on_single_gby_columns: bool = False) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
@@ -57,7 +57,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             mapping_container[pair] = new_fake_pool_id
 
     # Use the standalone fetch_statistics function
-    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)
+    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, condition_on_single_gby_columns)
 
     if include_stats_conditioned_on_gby:
         statistics_conditioned_on_group_by_columns = fetch_statistics_for_query_conditioned_on_gby(jg, config, injected_norms=injected_norms)
@@ -93,7 +93,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
 
 
 def fetch_statistics_for_query_conditioned_on_gby(join_graph: JoinGraph, config: LpBoundConfig,
-                                                  injected_norms: dict[tuple[str, str], list[float]] | None = None) -> \
+                                                  injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_single_gby_columns: bool = False) -> \
         dict[tuple[str, str, str], list[float]]:
     if injected_norms:
         # TODO if injected norms are present -> stub tables -> don't need/have these added statistics? TODO Though if there are other joined tables for those it still makes sense
@@ -102,12 +102,12 @@ def fetch_statistics_for_query_conditioned_on_gby(join_graph: JoinGraph, config:
     schema_data: BenchmarkSchema = load_benchmark_schema(config)
     con: DuckDBPyConnection = DatabaseManager(schema_data).create_or_load_db(read_only=True)
 
-    return _fetch_statistics(con, join_graph, config.p_max, injected_norms, condition_on_group_by_vars=True)
+    return _fetch_statistics(con, join_graph, config.p_max, injected_norms, condition_on_group_by_vars=True, condition_on_single_gby_columns=condition_on_single_gby_columns)
 
 
 def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
                       injected_norms: dict[tuple[str, str], list[float]] | None = None,
-                      condition_on_group_by_vars: bool = False) -> dict[
+                      condition_on_group_by_vars: bool = False, condition_on_single_gby_columns: bool = False) -> dict[
     tuple[str, str, str], list[float]]:
     """
     Main function to fetch all statistics for a join graph.
@@ -122,8 +122,8 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
 
     # 2. Fetch predicate norms for each join column
     statistics: dict[tuple[str, str, str], list[float]] = fetch_predicate_norms(con, join_graph, max_p,
-                                                                           # injected_norms, TODO idk if we need to inject them here...
-                                                                           condition_on_group_by_vars=condition_on_group_by_vars)
+                                                                                # injected_norms, TODO idk if we need to inject them here...
+                                                                                condition_on_group_by_vars=condition_on_group_by_vars, condition_on_single_gby_columns=condition_on_single_gby_columns)
 
     # print(statistics)
     # 3. Compute join pool domain sizes
@@ -131,6 +131,6 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
 
     # 4. Compute base norms
     statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms,
-                                  condition_on_group_by_vars=condition_on_group_by_vars)
+                                  condition_on_group_by_vars=condition_on_group_by_vars, condition_on_single_gby_columns=condition_on_single_gby_columns)
     # print(statistics)
     return statistics

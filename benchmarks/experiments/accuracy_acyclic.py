@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from math import ceil
@@ -13,10 +14,7 @@ import sys
 import duckdb
 import pandas as pd
 
-from lpbound.acyclic.stat_fetcher.main import fetch_statistics_for_query
 from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
-from lpbound.solver.basic_lp_solver import run_base_lp_solver
-from lpbound.solver.main import run_solver
 
 # add parent directory to the sys path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -33,10 +31,8 @@ from benchmarks.approaches.duckdb_helper.duckdb_helper import (
     get_duckdb_estimate_with_time,
 )
 
-import sqlglot
 from sqlglot import parse_one, exp
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.optimizer import build_scope, Scope
 
 
 class Timer:
@@ -74,10 +70,11 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     # query_ids = [50]  # FIXME: for debugging
 
     estimates: list[float] = []
-    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (
-        list(range(1, 11 + 1)))}  # the dictionary goes p -> list of p-norms with that specific p
-    p_norms_per_p_loose_bound: dict[int | str, list[float]] = {p: [] for p in (
-        list(range(1, 11 + 1)))}  # same structure but for the looser estimates that don't run another LP
+    method_to_p_norms_per_p = {}
+
+    # the dictionary goes p -> list of p-norms with that specific p
+    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (list(range(1, 11 + 1)))}
+
     this_query_ids: list[str] = []
 
     timer_p_norms = Timer()
@@ -98,6 +95,8 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     args_compute_p_norms["compute_p_norms"] = True
     args_compute_p_norms["compute_p_norms_fast"] = False
     args_compute_p_norms["timer"] = timer_p_norms
+    args_compute_p_norms["include_stats_conditioned_on_gby"] = True
+    args_compute_p_norms["condition_on_single_gby_columns"] = False
 
     # estimating lp norms with a looser bound without resolving LPs for each norm
     args_fast_compute = args_og_lp_bound.copy()
@@ -105,7 +104,20 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     args_fast_compute["compute_p_norms_fast"] = True
     args_fast_compute["timer"] = timer_p_norms_fast
 
-    for arguments in [args_compute_p_norms, args_fast_compute, args_og_lp_bound]:
+    # TODO argument for single_groupby and sets of group_by_vars. TODO also something like combined?
+
+    args_single_gby_cond = args_compute_p_norms.copy()
+    args_single_gby_cond["condition_on_single_gby_columns"] = True
+    # TODO integrate somehow...
+
+    method_to_arguments = {
+        "og_lp_bound": args_og_lp_bound,
+        "compute_p_norms": args_compute_p_norms,
+        "fast_compute": args_fast_compute,
+        "single_gby_cond": args_single_gby_cond
+    }
+    for method, arguments in method_to_arguments.items():
+        method_to_p_norms_per_p[method] = copy.deepcopy(p_norms_per_p)
         for i in tqdm(range(len(query_ids))):
             query_id = query_ids[i]
 
@@ -123,50 +135,50 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                 column_sets = [columns_to_compute_norms_for]
             else:
                 column_sets = [[individual_column] for individual_column in columns_to_compute_norms_for]
+
             for column_set in column_sets:
                 arguments["columns_to_compute_norms_for"] = column_set
                 arguments["input_query_sql"] = query_sql
                 arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
                 # estimation with one of the methods
-                print(arguments)
                 this_estimate, p_norms = estimate_p_norms(**arguments)
-                # TODO integrate not getting p_norms or just get the function to estimate p_norms, too...
-                if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
-                    for alias_column_pair in sorted(p_norms.keys()):
 
+                if method == "compute_p_norms":
+                    for alias_column_pair in sorted(p_norms.keys()):
                         # new query identifier combining id and for which war the norms are computed,
                         # as there are now multiple sets of p norms being saved per query
                         query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
                         this_query_ids.append(query_identifier)
                         estimates.append(this_estimate)
 
-                        norms = p_norms[alias_column_pair]
-                        for p, norm in norms.items():
-                            p_norms_per_p[p].append(norm)
-
-                if arguments["compute_p_norms_fast"]:
+                if not method == "og_lp_bound":
                     for alias_column_pair in sorted(p_norms.keys()):
                         norms = p_norms[alias_column_pair]
-                        for p, p_norm_loose_bound in norms.items():
-                            p_norms_per_p_loose_bound[p].append(p_norm_loose_bound)
+                        for p, norm in norms.items():
+                            method_to_p_norms_per_p[method][p].append(norm)
 
     result_dictionary = {
         "QueryID": this_query_ids,
         "lpbound_Estimate": estimates,
     }
-    for p, norms_list in p_norms_per_p.items():
+    for p, norms_list in method_to_p_norms_per_p["compute_p_norms"].items():
         result_dictionary["l" + str(p)] = norms_list
-    for p, norms_list in p_norms_per_p_loose_bound.items():
+    for p, norms_list in method_to_p_norms_per_p["fast_compute"].items():
         result_dictionary["loose_est_l" + str(p)] = norms_list
 
+    if "single_gby_cond" in method_to_p_norms_per_p:
+        for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
+            result_dictionary["single_gbys_l" + str(p)] = norms_list
+
+    print(result_dictionary)
     result = pd.DataFrame(result_dictionary)
     result.sort_values("QueryID", inplace=True)
 
     result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
 
-    print("time spend solving additional LPs (incl. reg LP)", timer_p_norms.total_time)
-    print("time spend computing norms fast (incl. reg LP)", timer_p_norms_fast.total_time)
+    print("time spend solving p-norm LPs", timer_p_norms.total_time)
+    print("time spend computing norms fast (incl. solving reg LP)", timer_p_norms_fast.total_time)
     print("time spend solving reg LpBound LP only", timer_lpbound.total_time)
 
 
@@ -390,6 +402,9 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
     p_values = list(range(1, 11 + 1))
 
+    # TODO integrate better
+    prefix_to_use = "single_gbys_l"  # "loose_est_l" for the fast_compute of p_norms and "single_gbys_l" for the version with single gby condition
+
     overestimation_dict = {}
     overestimation_dict_looser_bounds = {}
     row_numbers = range(len(true_norms_dict["QueryID"]))
@@ -412,7 +427,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             overestimation_quotient = estimated_norm / true_norm
             overestimation_dict[query_id][p] = overestimation_quotient
 
-            estimated_norm_looser_bounds = estimated_norms_dict["loose_est_l" + str(p)][i]
+            estimated_norm_looser_bounds = estimated_norms_dict[prefix_to_use + str(p)][i]
             overestimation_quotient_looser_bounds = estimated_norm_looser_bounds / true_norm
             overestimation_dict_looser_bounds[query_id][p] = overestimation_quotient_looser_bounds
 
@@ -473,12 +488,17 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm")
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
                     label="estimated norm")
+        if plot_loose_bounds:
+            plt.scatter([str(p) for p in p_values], [estimated_norms_dict[prefix_to_use + str(p)][i] for p in p_values],
+                        label="estimated norm loose bounds")
+            # TODO investigate those plots some more. Like it shouldn't be thaat bad.
+            # TODO also compare using gby to not using gby
 
-    plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
-    plt.yscale('log')
-    plt.ylabel("p norms (log-scale)")
-    plt.legend()
-    plt.show()
+        plt.yscale('log')
+        plt.ylabel("p norms (log-scale)")
+        plt.ylim(bottom=1)
+        plt.legend()
+        plt.show()
 
 
 def create_tpcds_csv_files():
@@ -917,6 +937,6 @@ if __name__ == "__main__":
         compute_outputs_true_lp_norms(benchmark, overwrite_columns_to_compute_norms_for=columns_to_compute_norms_for,
                                       workload_file=workload_file,
                                       schema_data=schema_data, )
-        compare_true_and_estimated_p_norms(benchmark)
+        compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=True)
 
     # TODO compare against self join solution
