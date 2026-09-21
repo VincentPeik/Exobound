@@ -10,6 +10,7 @@ from sqlglot.optimizer import build_scope, Scope
 
 
 def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
+                                   compute_p_norms: bool = False,
                                    include_stats_conditioned_on_gby: bool = False):
     """estimates the cardinality of a query containing a subquery/CTE.
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
@@ -55,14 +56,33 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     else:
         dump_lp_program_file = None
 
+    select_node = parse_one(main_query).find(exp.Select)
+    if compute_p_norms and select_node.args["expressions"] != [exp.Star()]:
+        # TODO currently can't handle select * here...
+        columns_to_compute_norms_for = []
+        print(repr(select_node))
+        # TODO already got Select * here
+        for alias_node in select_node.args["expressions"]:
+            og_table_name = alias_node.this.table
+            og_attribute_name = alias_node.this.this.this
+            mapping_key = (og_table_name.upper(), og_attribute_name)
+            columns_to_compute_norms_for.append(mapping_key)
+        #  -> also if the main query has a group by that could improve/impact the estimate? (kind of not nice from a code quality/independence aspect)
+        columns_to_compute_norms_for_to_join_pool = {}
+    else:
+        columns_to_compute_norms_for = None
+        columns_to_compute_norms_for_to_join_pool = None
+        compute_p_norms = False
+
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query, config,
                                                                         injected_norms=norms_to_inject,
+                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
 
-    # TODO check if we can inject norms here again? -> Probably not because we need them for the prefix trick, etc.
-
     method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
-    card_est, _ = run_solver(
+
+    card_est, p_norms = run_solver(
         jg,
         statistics,
         domain_size_statistics,
@@ -70,11 +90,12 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
         demo_mode=False,
         dump_lp_program_file=dump_lp_program_file,
         verbose=verbose,
-        compute_p_norms=False,
+        compute_p_norms=compute_p_norms,
         compute_p_norms_fast=False,
+        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
     )
 
-    return card_est
+    return card_est, p_norms
 
 
 def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,

@@ -101,6 +101,7 @@ def fetch_predicate_norms(
             groupby_vars = v.groupby_vars if join_graph.is_groupby and len(v.groupby_vars) > 0 else ["*"]
             for groupby_column in groupby_vars:
 
+                # TODO code duplicate, maybe could move this up into the general stats fetching function
                 use_single_gby_columns = True  # TODO make function argument
 
                 if join_graph.is_groupby:

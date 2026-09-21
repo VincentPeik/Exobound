@@ -129,8 +129,9 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                 arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
                 # estimation with one of the methods
+                print(arguments)
                 this_estimate, p_norms = estimate_p_norms(**arguments)
-
+                # TODO integrate not getting p_norms or just get the function to estimate p_norms, too...
                 if arguments["compute_p_norms"] and not arguments["compute_p_norms_fast"]:
                     for alias_column_pair in sorted(p_norms.keys()):
 
@@ -249,7 +250,7 @@ def estimation_benchmarks(benchmark, verbose=False, workload_file=None, columns_
     #    "joblight"  # , "jobrange", "jobjoin",
     # "sqlstorm_job"
     # ]:
-    if groupby:
+    if groupby is not None:
         enable_groupby = groupby
     else:
         enable_groupby = True if benchmark in ["tpcds", "job_gby"] else False
@@ -464,14 +465,14 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.legend()
     plt.show()
 
-    plt.figure()
-
     for i in row_numbers:
-        query_id = true_norms_dict["QueryID"][i]
-        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values],
-                    label="true norm " + query_id)
+        query_id_name = true_norms_dict["QueryID"][i]
+        plt.figure()
+        plt.title("p_norms for " + query_id_name)
+
+        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm")
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
-                    label="estimated norm " + query_id)
+                    label="estimated norm")
 
     plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
     plt.yscale('log')
@@ -812,6 +813,32 @@ def bring_sql_into_format(full_query, schema_data):
     return " ".join(full_query.split())
 
 
+def write_subqueries_to_file(query_ids_to_process=[1, 30],
+                             schema_path=f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"):
+    with open(schema_path, "r") as fd:
+        schema_data = json.load(fd)
+    for query_id in query_ids_to_process:
+        query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id}.sql"
+        # shorted version with distinct instead of group-by
+        with open(query_location, "r") as fd:
+            query = fd.read()
+        extract_vars_to_update_schema(query, schema_path)
+        query = bring_sql_into_format(query, schema_data)
+
+        # manually extract subquery
+        # TODO currently a bit hacky.
+        query_split = query.split("SELECT") if "SELECT" in query else query.split("select")
+        with_part, subquery, main_query = query_split[0], query_split[1], query_split[2]
+        subquery = subquery.strip()
+        subquery = "SELECT " + subquery[:-1]  # removing the closing parentheses and adding select-clause back
+
+        # TODO reset benchmark file
+        tpcds_benchmark_file = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/tpcdsQueries.sql"
+        with open(tpcds_benchmark_file, "a") as fd:
+            print("writing: ", subquery)
+            fd.write(subquery + "\n")
+
+
 if __name__ == "__main__":
     # enable once to build benchmarks
     rebuild_benchmarks = False
@@ -821,8 +848,12 @@ if __name__ == "__main__":
         build_benchmarks("tpcds", groupby=True)
         build_benchmarks("tpcds", groupby=False)
 
-    run_tpcds_handling = True
-    if run_tpcds_handling:
+    re_write_subqueries = False
+    if re_write_subqueries:
+        write_subqueries_to_file([1])
+
+    run_tpcds_full_query_estimation = False
+    if run_tpcds_full_query_estimation:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
@@ -832,7 +863,6 @@ if __name__ == "__main__":
             # shorted version with distinct instead of group-by
             with open(query_location, "r") as fd:
                 query = fd.read()
-            print(query)
             extract_vars_to_update_schema(query, schema_path)
             query_compact = bring_sql_into_format(query, schema_data)
 
@@ -848,13 +878,12 @@ if __name__ == "__main__":
             )
 
             lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
-
             card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False)
             print(card_est)
         exit()
 
     benchmarks_to_use = [
-        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "tpcds_subqueries"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
     for benchmark in benchmarks_to_use:
         if "gby" in benchmark:
@@ -862,6 +891,11 @@ if __name__ == "__main__":
             variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
+        elif "subqueries" in benchmark:
+            benchmark = benchmark.split("_")[0]
+            workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Subqueries.sql"
+            enable_groupby = True
+            # TODO workload file needs to be 2x files now...
         else:
             workload_file = None
             enable_groupby = None

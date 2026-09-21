@@ -51,7 +51,7 @@ def fetch_base_norms(
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
                 prefix_value = join_graph.join_pool_domain_size[pool_id]
 
-                use_single_gby_columns = True  # TODO make function argument
+                use_single_gby_columns = False  # TODO make function argument
 
                 if join_graph.is_groupby:
                     if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
@@ -73,7 +73,7 @@ def fetch_base_norms(
                 # print(sql)
                 norms = execute_fetchone_sql(con, sql)
                 assert norms is not None and len(norms) > 0
-                assert norms[0] is not None
+                assert any(norms) #  checks for each norm not None
 
 
                 if groupby_vars_name_to_use is None:

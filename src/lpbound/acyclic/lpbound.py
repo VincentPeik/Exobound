@@ -56,12 +56,13 @@ def estimate_p_norms(
         # pass arguments to the subquery handling function
         dump_lp_folder = dump_lp_program_file.split(".")[0] if dump_lp_program_file else None
         # TODO can't get LP-Norms of main query yet, though it should be an easy fix
-        return subquery_handling.estimate_query_with_subqueries(query=input_query_sql, config=config,
-                                                                dump_lp_folder=dump_lp_folder, verbose=verbose)
+        cardinality_estimate, p_norms = subquery_handling.estimate_query_with_subqueries(query=input_query_sql, config=config,
+                                                                dump_lp_folder=dump_lp_folder, verbose=verbose, compute_p_norms=compute_p_norms, include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+        return cardinality_estimate, p_norms
 
     columns_to_compute_norms_for_to_join_pool = {}
 
-    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query_sql, config,
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(input_query_sql, config,
                                                                         injected_norms=injected_norms,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=columns_to_compute_norms_for_to_join_pool,
