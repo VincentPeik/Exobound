@@ -37,12 +37,13 @@ def add_statistics_inequalities(
             conditioned_on_var_entropy = group_by_vars_entropy
 
             if verbose:
-                print(f"using statistics of degree sequences conditioned on the group by columns", split_groupby_columns)
+                print(f"using statistics of degree sequences conditioned on the group by columns",
+                      split_groupby_columns)
 
         if verbose:
             print("")
-            print(f"conditioned_on_var_entropy: {conditioned_on_var_entropy}, join_variable_entropy: {join_variable_entropy}")
-
+            print(
+                f"conditioned_on_var_entropy: {conditioned_on_var_entropy}, join_variable_entropy: {join_variable_entropy}")
 
         for p, norm in enumerate(norms):
             if p == 0:  # skip l0 norm
@@ -93,12 +94,14 @@ def add_domain_size_inequalities(
         if columns_to_compute_norms_for_to_join_pool is not None:
             for col_alias, groupby_col in columns_to_compute_norms_for_to_join_pool.keys():
                 if col_alias == alias:
-                    # TODO currently assuming all groupby vars are getting passed and only 1 groupby var per table
+                    # TODO currently assuming all groupby vars are getting passed and only 1 groupby set per table
+                    # TODO implement some handling for the use_single_group_by var version...
+                    # TODO probably with the same expansion of the domainsize_statistics dict that is already implemented
+                    #  for the normal stats dict, i.e. also including on what the stat is conditioned on
                     pool_id = columns_to_compute_norms_for_to_join_pool[(col_alias, groupby_col)]
                     matching_gby_pools.append(str(pool_id))
         if matching_gby_pools:
-            groupby_vars_entropy = entropy(
-                [f"0{alias}"] + matching_gby_pools)  # TODO could be just the pool_ids or also f"0{alias}" + pool_ids
+            groupby_vars_entropy = entropy(matching_gby_pools)
         else:
             groupby_vars_entropy = entropy([f"0{alias}"])
 
@@ -119,5 +122,6 @@ def get_groupby_objective_entropy(
     """
     Get the groupby objective entropy.
     """
+    # TODO could use this function more
     groupby_vars = [f"0{alias}" for alias in domain_size_statistics.keys()]
     return entropy(groupby_vars)

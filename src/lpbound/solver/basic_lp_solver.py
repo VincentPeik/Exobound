@@ -124,26 +124,32 @@ def run_base_lp_solver(
 
     if compute_p_norms or compute_p_norms_fast:
 
+        if domain_size_statistics:
+            is_groupby = True
+        else:
+            is_groupby = False
+
         if compute_p_norms and dump_lp_program_file:
             lp_norm_dump_folder = dump_lp_program_file.replace(".lp", "_norms")
             os.makedirs(lp_norm_dump_folder, exist_ok=True)
 
         p_norms: dict[AliasColPair, dict[int, float]] = {}  # column -> p -> norm
 
-        # TODO check if this changes anything
-        groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
-        sorted_groupby_pools = sorted(list(set(groupby_pools)))
-        combined_gby_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
+        if is_groupby:
+            groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
+            sorted_groupby_pools = sorted(list(set(groupby_pools)))
+            combined_gby_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
 
-        # objective_entropy += "_" + combined_gby_var  # e.g. _0T_0MC_2_3_4
+            # objective_entropy += "_" + combined_gby_var  # e.g. _0T_0MC_2_3_4
 
-        # objective_entropy += "_" + target_var
-        objective_entropy = combined_gby_var
+            # objective_entropy += "_" + target_var
+            objective_entropy = combined_gby_var
 
-        if verbose:
-            print("updated objective entropy:", objective_entropy)
+            if verbose:
+                print("updated objective entropy:", objective_entropy)
 
-        if not columns_to_compute_norms_for_to_join_pool:
+        if not columns_to_compute_norms_for_to_join_pool:  # not a group_by_query
+            # TODO doesn't make sense, we need some columns passed to compute norms on
             # no columns to compute for -> probably a select * query
             # -> just use any existing join pool
             alias_col_pair, pool_id = list(join_pool_map.items())[0]
@@ -230,7 +236,7 @@ def run_base_lp_solver(
 
     if compute_p_norms or compute_p_norms_fast:
         if verbose:
-            print("resulting p-norms",p_norms)
+            print("resulting p-norms", p_norms)
         one_column = list(p_norms.keys())[0]
         solution_cardinality = p_norms[one_column][1]
         return solution_cardinality, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"
