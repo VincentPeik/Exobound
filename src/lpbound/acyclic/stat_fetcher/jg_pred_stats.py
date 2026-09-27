@@ -148,7 +148,7 @@ def _produce_no_pred_conditions(vertex: Vertex, join_graph: JoinGraph) -> str:
     return " (aggregator_name = 'NOPRED') "
 
 
-def _produce_groupby_domain_sizes_sql(vertex: Vertex, join_graph: JoinGraph) -> str:
+def _produce_groupby_domain_sizes_sql(vertex: Vertex, join_graph: JoinGraph, groupby_vars_str: str) -> str:
     """
     Generate SQL to fetch predicate norms for a vertex's join column.
     Returns the SQL string or None if there are no predicates.
@@ -156,8 +156,6 @@ def _produce_groupby_domain_sizes_sql(vertex: Vertex, join_graph: JoinGraph) -> 
     predicate_conditions = _produce_predicate_norms_conditions(vertex, join_graph)
     no_pred_condition = _produce_no_pred_conditions(vertex, join_graph)
     predicate_conditions_str = " OR ".join(predicate_conditions + [no_pred_condition])
-
-    groupby_vars_str = "|".join(ordered_non_dup_vars(vertex.groupby_vars))
 
     sql = f"""-- groupby domain sizes for {vertex.relation_name}
             SELECT MIN(domain_size)
@@ -169,16 +167,29 @@ def _produce_groupby_domain_sizes_sql(vertex: Vertex, join_graph: JoinGraph) -> 
     return sql
 
 
-def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph) -> DomainSizeStats:
+def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
+                               condition_on_single_gby_columns: bool = False) -> DomainSizeStats:
     """
     Fetch groupby domain sizes for all vertices.
     Returns a dictionary mapping [alias] -> domain_size
     """
     statistics: DomainSizeStats = {}
     for v in join_graph.vertices.values():
-        if len(v.groupby_vars) > 0:
-            sql = _produce_groupby_domain_sizes_sql(v, join_graph)
-            # print(sql)
-            domain_size: int = execute_fetchone_sql(con, sql)[0]
-            statistics[v.alias] = domain_size
+        # TODO differentiate here
+        use_differentiation = False
+        if condition_on_single_gby_columns and use_differentiation:
+            all_groupby_vars_strs = v.groupby_vars
+        else:
+            combined_groupby_vars_str = "|".join(ordered_non_dup_vars(v.groupby_vars))
+            all_groupby_vars_strs = [combined_groupby_vars_str]
+        #TODO alternatively/additionally include the condition_on_gby in general? Though it doesn't make much sense to have domain_size_stats and then not condition on gby
+        # TODO does conditioning on individual tables even make sense here? -> Probably should work because it also only limits individual columns' vars' entropies
+        # TODO, do I really want to change all this here? (half-heartedly). Maybe my other changes allow to drop this function entirely?
+        for groupby_vars_str in all_groupby_vars_strs:
+            if len(v.groupby_vars) > 0:
+                sql = _produce_groupby_domain_sizes_sql(v, join_graph, groupby_vars_str)
+                # print(sql)
+                domain_size: int = execute_fetchone_sql(con, sql)[0]
+                statistics[v.alias] = domain_size
+                # statistics[(v.alias, groupby_vars_str)] = domain_size
     return statistics
