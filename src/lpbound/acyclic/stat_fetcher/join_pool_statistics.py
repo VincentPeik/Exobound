@@ -39,7 +39,7 @@ def compute_join_pool_domain_size(
     for alias, col in alias_col_pairs:
         for (alias_key, col_key, gby_key) in statistics.keys():
             # TODO double check what gby_key should be here? probably only "*" or containing "|"
-            if (alias, col) == (alias_key, col_key):
+            if (alias, col) == (alias_key, col_key) and 0 in statistics[(alias, col, gby_key)]: # TODO remove second half again or make nicer for testing without gby conditioned statistics (means no domain_sizes/l0s)
                 num_distinct_values.append(int(statistics[(alias, col, gby_key)][0]))  # l0 norm
 
     # Also get domain sizes from base tables
@@ -53,6 +53,7 @@ def compute_join_pool_domain_size(
             else:
                 sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
                 domain_size = execute_fetchone_sql(con, sql)
+                print(sql, domain_size)
                 assert domain_size is not None and len(domain_size) > 0
                 l0 = domain_size[0]
 

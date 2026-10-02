@@ -41,8 +41,21 @@ def fetch_base_norms(
     """
     for v in join_graph.vertices.values():
         for join_column in v.join_columns:
-            groupby_vars = v.groupby_vars if join_graph.is_groupby and len(v.groupby_vars) > 0 else ["*"]
-            for groupby_column in groupby_vars:
+            if join_graph.is_groupby:
+                if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
+                    if condition_on_single_gby_columns:
+                        groupby_column_sets = v.groupby_vars
+                    else:
+                        groupby_column_sets = ["|".join(ordered_non_dup_vars(v.groupby_vars))]
+                else:  # *
+                    if condition_on_group_by_vars:
+                        # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
+                        continue
+                    else:
+                        groupby_column_sets = ["*"]
+            else:
+                groupby_column_sets = [None]
+            for groupby_vars_name_to_use in groupby_column_sets:
 
                 # injecting precomputed norms instead of fetching
                 if injected_norms and (v.alias, join_column) in injected_norms:
@@ -51,21 +64,6 @@ def fetch_base_norms(
 
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
                 prefix_value = join_graph.join_pool_domain_size[pool_id]
-
-                if join_graph.is_groupby:
-                    if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
-                        if condition_on_single_gby_columns:
-                            groupby_vars_name_to_use = groupby_column
-                        else:
-                            groupby_vars_name_to_use = "|".join(ordered_non_dup_vars(v.groupby_vars))
-                    else:  # *
-                        if condition_on_group_by_vars:
-                            # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
-                            continue
-                        else:
-                            groupby_vars_name_to_use = "*"
-                else:
-                    groupby_vars_name_to_use = None
 
                 sql = _produce_base_norms_sql(v, join_column, prefix_value, max_p, join_graph.is_groupby,
                                               groupby_vars_name_to_use)

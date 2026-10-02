@@ -99,25 +99,22 @@ def fetch_predicate_norms(
     statistics: Stats = {}
     for v in join_graph.vertices.values():
         for join_column in v.join_columns:
-            groupby_vars = v.groupby_vars if join_graph.is_groupby and len(v.groupby_vars) > 0 else ["*"]
-            for groupby_column in groupby_vars:
-
-                # TODO code duplicate, maybe could move this up into the general stats fetching function
-                # TODO move into some small extra function: determine group by conditioning(). but doesn't work bc this is inside a loop here and we need indiivual (per vertex) checks
-                if join_graph.is_groupby:
-                    if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
-                        if condition_on_single_gby_columns:
-                            groupby_vars_name_to_use = groupby_column
-                        else:
-                            groupby_vars_name_to_use = "|".join(ordered_non_dup_vars(v.groupby_vars))
-                    else:  # *
-                        if condition_on_group_by_vars:
-                            # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
-                            continue
-                        else:
-                            groupby_vars_name_to_use = "*"
-                else:
-                    groupby_vars_name_to_use = None
+            # TODO code duplicate, maybe could move this up into the general stats fetching function
+            if join_graph.is_groupby:
+                if len(v.groupby_vars) > 0 and condition_on_group_by_vars:  # not *
+                    if condition_on_single_gby_columns:
+                        groupby_column_sets = v.groupby_vars
+                    else:
+                        groupby_column_sets = ["|".join(ordered_non_dup_vars(v.groupby_vars))]
+                else:  # *
+                    if condition_on_group_by_vars:
+                        # No group by vars to condition on -> don't/can't fetch conditioned_on_gby_statistics
+                        continue
+                    else:
+                        groupby_column_sets = ["*"]
+            else:
+                groupby_column_sets = [None]
+            for groupby_vars_name_to_use in groupby_column_sets:
 
                 sql = _produce_predicate_norms_sql(v, join_column, max_p, join_graph, groupby_vars_name_to_use)
 
@@ -182,7 +179,7 @@ def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
         else:
             combined_groupby_vars_str = "|".join(ordered_non_dup_vars(v.groupby_vars))
             all_groupby_vars_strs = [combined_groupby_vars_str]
-        #TODO alternatively/additionally include the condition_on_gby in general? Though it doesn't make much sense to have domain_size_stats and then not condition on gby
+        # TODO alternatively/additionally include the condition_on_gby in general? Though it doesn't make much sense to have domain_size_stats and then not condition on gby
         # TODO does conditioning on individual tables even make sense here? -> Probably should work because it also only limits individual columns' vars' entropies
         # TODO, do I really want to change all this here? (half-heartedly). Maybe my other changes allow to drop this function entirely?
         for groupby_vars_str in all_groupby_vars_strs:

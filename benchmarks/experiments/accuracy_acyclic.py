@@ -108,7 +108,8 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
     args_single_gby_cond = args_compute_p_norms.copy()
     args_single_gby_cond["timer"] = timer_p_norms_single_gby_cond
-    args_single_gby_cond["condition_on_single_gby_columns"] = True
+    args_single_gby_cond["include_stats_conditioned_on_gby"] = False  # TODO remove/revert
+    args_single_gby_cond["condition_on_single_gby_columns"] = False
     # TODO integrate somehow...
 
     method_to_arguments = {
@@ -484,6 +485,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.yscale('log')
     plt.ylabel("overestimation quotient (log-scale)")
     plt.legend()
+    plt.tight_layout()
     plt.show()
 
     if len(row_numbers) > 10:
@@ -701,12 +703,13 @@ def extract_vars_to_update_schema(query, schema_path):
     for table in all_tables:
         # the shorthand is usually the combination of the first letter of each word in the table name
         # e.g. "customer_returns" becomes "cr"
-        table_shorthand = "".join([part.lower()[0] for part in table.split(
+        table = table.lower()
+        table_shorthand = "".join([part[0] for part in table.split(
             "_")])  # TODO make sure this is only about actual tables, not given aliases??
         # exceptions:
-        if table_shorthand == "dd":
-            # "date_dim" has only "d"
-            short_to_table_dict["d"] = table
+        exceptions = {"date_dim": "d", "inventory": "inv"}
+        if table in exceptions.keys():
+            table_shorthand = exceptions[table]
         short_to_table_dict[table_shorthand] = table
 
     table_to_join_vars_dict = {}
@@ -731,6 +734,8 @@ def extract_vars_to_update_schema(query, schema_path):
             table_to_join_vars_dict[table].append(column)
 
     for column in equality_columns:
+        if "." in column:
+            continue
         table_shorthand = column.split("_")[0]
         table = short_to_table_dict[table_shorthand]
         if table not in table_to_equality_vars_dict:
@@ -877,12 +882,12 @@ if __name__ == "__main__":
     matplotlib.rcParams.update({'font.size': 18})
 
     plt.figure(dpi=1200)
-    x_labels = ("1", "30")
+    x_labels = ("1", "30", "34")
     data_estimates = {
-        'True Cardinality': (49933, 636),
-        'Estimate': (81041, 18542),
-        'Estimate single group-bys': (81041, 18542),
-        'Estimate no gby': (81041, 18542),
+        'True Cardinality': (49933, 636, 353),
+        'Estimate': (81041, 18542, 240000),
+        'Estimate single group-bys': (81041, 18542, 240000),
+        'Estimate no gby': (81041, 18542, 2750554),
     }
     labels = list(data_estimates.keys())
     data = np.array(list(data_estimates.values()))
@@ -899,7 +904,7 @@ if __name__ == "__main__":
     ax.set_xticklabels(x_labels)
     ax.set_xlabel("TPC-DS Queries")
     ax.set_ylabel("Estimated Cardinality")
-    #ax.set_yscale("log")
+    # ax.set_yscale("log")
     ax.legend()
     ax.legend()
     plt.tight_layout()
@@ -907,7 +912,7 @@ if __name__ == "__main__":
     plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.png", dpi=1200)
 
     # enable once to build benchmarks
-    rebuild_benchmarks = False
+    rebuild_benchmarks = True
     if rebuild_benchmarks:
         build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
@@ -923,7 +928,7 @@ if __name__ == "__main__":
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
-        query_ids_to_process = [1, 30]
+        query_ids_to_process = [34]
         for query_id_to_run in query_ids_to_process:
             query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
             # shorted version with distinct instead of group-by
@@ -931,7 +936,7 @@ if __name__ == "__main__":
                 query = fd.read()
             extract_vars_to_update_schema(query, schema_path)
             query_compact = bring_sql_into_format(query, schema_data)
-
+            print(query_compact)
             # build_benchmarks("tpcds")
             # TODO automate creating those stub tables?
 
@@ -956,19 +961,18 @@ if __name__ == "__main__":
         exit()
 
     benchmarks_to_use = [
-        "tpcds"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
     for benchmark in benchmarks_to_use:
         if "gby" in benchmark:
             benchmark = benchmark.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
-            variant = "large"  # "small", "mixed", "large"
+            variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
         elif "subqueries" in benchmark:
             benchmark = benchmark.split("_")[0]
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Subqueries.sql"
             enable_groupby = True
-            # TODO workload file needs to be 2x files now...
         else:
             workload_file = None
             enable_groupby = True if "tpcds" in benchmark else False
