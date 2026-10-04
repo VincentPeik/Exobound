@@ -109,81 +109,83 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
     # TODO also need to insert CTEs' computed norms into other CTEs
     ast = parse_one(query)
     scope_root = build_scope(ast)
-    # for CTE in ast.find_all(exp.CTE): # TODO currently just supporting one CTE
-    CTE = ast.find(exp.CTE)
-    subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
+    p_norms = {}
+    mapping_columns_subquery_to_list_main_query : dict[AliasColPair, list[AliasColPair]] = {}
+    for CTE in ast.find_all(exp.CTE): # TODO currently just supporting CTEs that are independent
+        # CTE = ast.find(exp.CTE)
+        subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
 
-    table_to_its_aliases = {}
-    CTE_table_name = CTE.alias
-    table_identifier = exp.to_identifier(CTE_table_name)
+        table_to_its_aliases = {}
+        CTE_table_name = CTE.alias
+        table_identifier = exp.to_identifier(CTE_table_name)
 
-    table_to_its_aliases[CTE_table_name] = []
-    for table in ast.find_all(exp.Table):
-        if table.this == table_identifier:
-            table_to_its_aliases[CTE_table_name].append(table.alias)
+        table_to_its_aliases[CTE_table_name] = []
+        for table in ast.find_all(exp.Table):
+            if table.this == table_identifier:
+                table_to_its_aliases[CTE_table_name].append(table.alias)
 
-    mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
-    for column in ast.find_all(exp.Column):
-        # check for columns that are used in the main query.
-        if column.table in table_to_its_aliases[CTE_table_name]:
-            src_scope: Scope = scope_root.sources[
-                column.table]  # TODO check something like "src_scope == CTE.scope"
-            for res in src_scope.walk():
+        for column in ast.find_all(exp.Column):
+            # check for columns that are used in the main query.
+            if column.table in table_to_its_aliases[CTE_table_name]:
+                src_scope: Scope = scope_root.sources[
+                    column.table]  # TODO check something like "src_scope == CTE.scope"
+                for res in src_scope.walk():
 
-                if isinstance(res, exp.Alias):
-                    if res.alias == column.this.this:
-                        og_table_name = res.this.table
-                        og_attribute_name = res.this.this.this
-                        mapping_key = (og_table_name.upper(), og_attribute_name)
-                        tuple_to_add = (column.table.upper(), column.this.this)
-                        if mapping_key not in mapping_columns_subquery_to_list_main_query:
-                            mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
-                        else:
-                            mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
+                    if isinstance(res, exp.Alias):
+                        if res.alias == column.this.this:
+                            og_table_name = res.this.table
+                            og_attribute_name = res.this.this.this
+                            mapping_key = (og_table_name.upper(), og_attribute_name)
+                            tuple_to_add = (column.table.upper(), column.this.this)
+                            if mapping_key not in mapping_columns_subquery_to_list_main_query:
+                                mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
+                            else:
+                                mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
 
-    ast_subquery = parse_one(subquery)
-    select_node = ast_subquery.find(exp.Select)
+        ast_subquery = parse_one(subquery)
+        select_node = ast_subquery.find(exp.Select)
 
-    # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
-    # finding group by variables and then removing aliases from select clause
-    columns_to_compute_norms_for = []
-    for alias_node in select_node.args["expressions"]:
-        og_table_name = alias_node.this.table
-        og_attribute_name = alias_node.this.this.this
-        mapping_key = (og_table_name.upper(), og_attribute_name)
-        columns_to_compute_norms_for.append(mapping_key)
+        # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
+        # finding group by variables and then removing aliases from select clause
+        columns_to_compute_norms_for = []
+        for alias_node in select_node.args["expressions"]:
+            og_table_name = alias_node.this.table
+            og_attribute_name = alias_node.this.this.this
+            mapping_key = (og_table_name.upper(), og_attribute_name)
+            columns_to_compute_norms_for.append(mapping_key)
 
-        # remove the alias
-        alias_node.set("alias", "")
+            # remove the alias
+            alias_node.set("alias", "")
 
-    subquery = ast_subquery.sql()
-    if dump_lp_folder:
-        dump_lp_program_file = dump_lp_folder + "sub_query.lp"
-    else:
-        dump_lp_program_file = None
-    if verbose:
-        print(subquery)
+        subquery = ast_subquery.sql()
+        if dump_lp_folder:
+            dump_lp_program_file = dump_lp_folder + "sub_query.lp"
+        else:
+            dump_lp_program_file = None
+        if verbose:
+            print(subquery)
 
-    columns_to_compute_norms_for_to_join_pool = {}
+        columns_to_compute_norms_for_to_join_pool = {}
 
-    statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
-                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
-                                                                        include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
-                                                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
+        statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
+                                                                            columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                            mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                            include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                            condition_on_single_gby_columns=condition_on_single_gby_columns)
 
-    method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
-    estimation, p_norms = run_solver(
-        jg,
-        statistics,
-        domain_size_statistics,
-        method=method,
-        demo_mode=False,
-        dump_lp_program_file=dump_lp_program_file,
-        verbose=verbose,
-        compute_p_norms=True,
-        columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
-    )
+        method = "base"  # if jg.is_groupby else "berge" #TODO only use base for now
+        _, cur_p_norms = run_solver(
+            jg,
+            statistics,
+            domain_size_statistics,
+            method=method,
+            demo_mode=False,
+            dump_lp_program_file=dump_lp_program_file,
+            verbose=verbose,
+            compute_p_norms=True,
+            columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+        )
+        p_norms.update(cur_p_norms)
 
     return p_norms, mapping_columns_subquery_to_list_main_query
 

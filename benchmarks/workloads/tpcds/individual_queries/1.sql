@@ -7,7 +7,6 @@ with customer_total_return as
              , date_dim
           where sr_returned_date_sk = d_date_sk
             and d_year = 2000
-          and (d_year = 1999 or d_year = 2001)
           group by sr_customer_sk
                  , sr_store_sk)
 select c_customer_id

@@ -489,6 +489,18 @@
             "STUB_ATTRIBUTE_7": "int",
             "STUB_ATTRIBUTE_8": "int",
             "STUB_ATTRIBUTE_9": "int"
+        },
+        "STUB_TABLE_1": {
+            "STUB_ATTRIBUTE_0": "int",
+            "STUB_ATTRIBUTE_1": "int",
+            "STUB_ATTRIBUTE_2": "int",
+            "STUB_ATTRIBUTE_3": "int",
+            "STUB_ATTRIBUTE_4": "int",
+            "STUB_ATTRIBUTE_5": "int",
+            "STUB_ATTRIBUTE_6": "int",
+            "STUB_ATTRIBUTE_7": "int",
+            "STUB_ATTRIBUTE_8": "int",
+            "STUB_ATTRIBUTE_9": "int"
         }
     },
     "join_variables": {
@@ -513,12 +525,13 @@
             "C_CURRENT_ADDR_SK",
             "C_LAST_NAME",
             "C_FIRST_NAME",
-            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID, C_SALUTATION, C_FIRST_NAME, C_LAST_NAME, C_PREFERRED_CUST_FLAG */ /*       , C_BIRTH_DAY, C_BIRTH_MONTH, C_BIRTH_YEAR, C_BIRTH_COUNTRY, C_LOGIN, C_EMAIL_ADDRESS */ /*       , C_LAST_REVIEW_DATE_SK, CTR_TOTAL_RETURN */ /* LIMIT 100; */",
+            "C_CUSTOMER_SK",
             "C_CUSTOMER_ID",
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN"
+            "C_LOGIN",
+            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID */ /* LIMIT 100; */"
         ],
         "STORE": [
             "S_STORE_SK",
@@ -528,6 +541,10 @@
             "S_COMPANY_NAME"
         ],
         "STUB_TABLE_0": [
+            "STUB_ATTRIBUTE_0",
+            "STUB_ATTRIBUTE_1"
+        ],
+        "STUB_TABLE_1": [
             "STUB_ATTRIBUTE_0",
             "STUB_ATTRIBUTE_1"
         ],
@@ -541,7 +558,8 @@
             "SS_CUSTOMER_SK",
             "SS_STORE_SK",
             "SS_TICKET_NUMBER",
-            "SS_SOLD_DATE_SK"
+            "SS_SOLD_DATE_SK",
+            "SS_HDEMO_SK"
         ],
         "ITEM": [
             "I_ITEM_SK",
@@ -557,6 +575,9 @@
             "WR_RETURNING_ADDR_SK",
             "WR_RETURNED_DATE_SK",
             "WR_RETURNING_CUSTOMER_SK"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_DEMO_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -566,13 +587,17 @@
         "STORE": [
             "S_STATE",
             "s_market_id",
-            "S_MARKET_ID"
+            "S_MARKET_ID",
+            "S_COUNTY"
         ],
         "ITEM": [
             "I_COLOR"
         ],
         "CUSTOMER_ADDRESS": [
             "CA_STATE"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_BUY_POTENTIAL"
         ]
     },
     "groupby_variables": {
@@ -716,6 +741,10 @@
         "STORE_SALES": [
             [
                 "*"
+            ],
+            [
+                "SS_CUSTOMER_SK",
+                "SS_TICKET_NUMBER"
             ]
         ],
         "WAREHOUSE": [
@@ -781,6 +810,10 @@
             [
                 "S_COMPANY_NAME",
                 "S_STORE_NAME"
+            ],
+            [
+                "S_STATE",
+                "S_STORE_SK"
             ]
         ],
         "CUSTOMER_TOTAL_RETURN": [
@@ -792,6 +825,17 @@
             ]
         ],
         "STUB_TABLE_0": [
+            [
+                "*"
+            ],
+            [
+                "STUB_ATTRIBUTE_0"
+            ],
+            [
+                "STUB_ATTRIBUTE_1"
+            ]
+        ],
+        "STUB_TABLE_1": [
             [
                 "*"
             ],
