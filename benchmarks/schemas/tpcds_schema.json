@@ -525,13 +525,11 @@
             "C_CURRENT_ADDR_SK",
             "C_LAST_NAME",
             "C_FIRST_NAME",
-            "C_CUSTOMER_SK",
             "C_CUSTOMER_ID",
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN",
-            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID */ /* LIMIT 100; */"
+            "C_LOGIN"
         ],
         "STORE": [
             "S_STORE_SK",
@@ -578,11 +576,21 @@
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_DEMO_SK"
+        ],
+        "CATALOG_SALES": [
+            "CS_CALL_CENTER_SK",
+            "CS_SOLD_DATE_SK",
+            "CS_ITEM_SK"
+        ],
+        "CALL_CENTER": [
+            "CC_CALL_CENTER_SK",
+            "CC_NAME"
         ]
     },
     "equality_predicate_variables": {
         "DATE_DIM": [
-            "D_YEAR"
+            "D_YEAR",
+            "D_MOY"
         ],
         "STORE": [
             "S_STATE",
@@ -632,6 +640,9 @@
         "CALL_CENTER": [
             [
                 "*"
+            ],
+            [
+                "CC_NAME"
             ]
         ],
         "CUSTOMER": [

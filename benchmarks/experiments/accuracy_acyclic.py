@@ -6,6 +6,7 @@ import numpy as np
 from duckdb import DuckDBPyConnection
 
 from lpbound.acyclic.join_graph.sql_parser import parse_sql_query_to_join_graph
+from lpbound.solver import subquery_handling
 from lpbound.utils.types import AliasColPair
 from matplotlib import pyplot as plt
 from tqdm import tqdm
@@ -168,6 +169,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         result_dictionary["l" + str(p)] = norms_list
     for p, norms_list in method_to_p_norms_per_p["fast_compute"].items():
         result_dictionary["loose_est_l" + str(p)] = norms_list
+    # TODO some check that the looser bound isn't lower that og (with some eps error tolerance)
 
     if "single_gby_cond" in method_to_p_norms_per_p:
         for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
@@ -830,13 +832,12 @@ def bring_sql_into_format(full_query, schema_data):
         # TODO also not ideal. Looks like it gets converted back later by some qualify() call or similar
         main_query_ast.find(exp.Select).set("expressions", [exp.Star()])
 
-    if "distinct" not in subquery.lower() and "group" in subquery.lower():
-        subquery_ast.find(exp.Select).set("distinct", exp.Distinct())
-
-        subquery_ast_select_part = subquery_ast.find(exp.Select)
-        subquery_ast_select_part.args.pop("group", None)
-    else:
-        subquery_ast.find(exp.Select).set("expressions", [exp.Star()])
+    for select_node in subquery_ast.find_all(exp.Select):
+        if "distinct" not in select_node.sql().lower() and "group" in select_node.sql().lower():
+            select_node.set("distinct", exp.Distinct())
+            select_node.args.pop("group", None)
+        else:
+            select_node.set("expressions", [exp.Star()])
 
     # TODO assert select variables == groupby variables
     #  potential Problem: if there are some group_by columns that are only appearing in aggregate functions (that might have been removed already)
@@ -912,9 +913,9 @@ if __name__ == "__main__":
     plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.png", dpi=1200)
 
     # enable once to build benchmarks
-    rebuild_benchmarks = True
+    rebuild_benchmarks = False
     if rebuild_benchmarks:
-        build_benchmarks("joblight", groupby=True)
+        # build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
         build_benchmarks("tpcds", groupby=True)
         build_benchmarks("tpcds", groupby=False)
@@ -923,12 +924,12 @@ if __name__ == "__main__":
     if re_write_subqueries:
         write_subqueries_to_file([1])
 
-    run_tpcds_full_query_estimation = False
+    run_tpcds_full_query_estimation = True
     if run_tpcds_full_query_estimation:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
-        query_ids_to_process = [34]
+        query_ids_to_process = [57]
         for query_id_to_run in query_ids_to_process:
             query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
             # shorted version with distinct instead of group-by
@@ -937,7 +938,9 @@ if __name__ == "__main__":
             extract_vars_to_update_schema(query, schema_path)
             query_compact = bring_sql_into_format(query, schema_data)
             print(query_compact)
-            # build_benchmarks("tpcds")
+            print("res", subquery_handling._rename_cte_to_stubs(query_compact, schema_data))
+
+            build_benchmarks("tpcds")
             # TODO automate creating those stub tables?
 
             config = LpBoundConfig(
@@ -950,7 +953,7 @@ if __name__ == "__main__":
 
             lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
             condition_on_single_gby_columns = False
-            use_gby_cond = False
+            use_gby_cond = True
             card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False,
                                         include_stats_conditioned_on_gby=use_gby_cond,
                                         condition_on_single_gby_columns=condition_on_single_gby_columns)

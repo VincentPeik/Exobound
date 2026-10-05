@@ -9,6 +9,27 @@ from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer import build_scope, Scope
 
 
+def convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_list_main_query):
+    norms_to_inject = {}
+    for col_sub_query, col_main_query_list in mapping_columns_subquery_to_list_main_query.items():
+        for col_main_query in col_main_query_list:
+            available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
+            # Kind of can't generate l0 norm for subquery (yet)
+            # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
+            # domain size statistics should be support size (which should also be the l0 norm).
+
+            # use l0 here in case there is a better estimate later on.
+            if 0 not in available_p_norms:
+                l0 = p_norms[col_sub_query][1]
+                p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
+            else:
+                p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
+
+            col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
+            norms_to_inject[col_main_query] = p_norms_list
+    return norms_to_inject
+
+
 def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
                                    compute_p_norms: bool = False,
                                    include_stats_conditioned_on_gby: bool = False,
@@ -25,23 +46,7 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
                                                                          include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
                                                                          condition_on_single_gby_columns=condition_on_single_gby_columns)
 
-    norms_to_inject = {}
-    for col_sub_query, col_main_query_list in mapping_columns_subquery_to_main_query.items():
-        for col_main_query in col_main_query_list:
-            available_p_norms = sorted(list(p_norms[col_sub_query].keys()))
-            # Kind of can't generate l0 norm for subquery (yet)
-            # For (single attribute) group by queries we know that the group by vars support size is equal to the l1 norm (=cardinality).
-            # domain size statistics should be support size (which should also be the l0 norm).
-
-            # use l0 here in case there is a better estimate later on.
-            if 0 not in available_p_norms:
-                l0 = p_norms[col_sub_query][1]
-                p_norms_list = [l0] + [p_norms[col_sub_query][p] for p in available_p_norms]
-            else:
-                p_norms_list = [p_norms[col_sub_query][p] for p in available_p_norms]
-
-            col_main_query = col_main_query[0].upper(), col_main_query[1].upper()
-            norms_to_inject[col_main_query] = p_norms_list
+    norms_to_inject = convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_main_query)
     # remove the CTEs
     ast = parse_one(query)
     ast.args.pop("with", None)
@@ -110,8 +115,8 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
     ast = parse_one(query)
     scope_root = build_scope(ast)
     p_norms = {}
-    mapping_columns_subquery_to_list_main_query : dict[AliasColPair, list[AliasColPair]] = {}
-    for CTE in ast.find_all(exp.CTE): # TODO currently just supporting CTEs that are independent
+    mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
+    for CTE in ast.find_all(exp.CTE):
         # CTE = ast.find(exp.CTE)
         subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
 
@@ -167,7 +172,10 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
 
         columns_to_compute_norms_for_to_join_pool = {}
 
+        #add norms to inject from prev subqueries
+        norms_to_inject = convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_list_main_query)
         statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
+                                                                            injected_norms=norms_to_inject,
                                                                             columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                             mapping_container=columns_to_compute_norms_for_to_join_pool,
                                                                             include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
@@ -186,7 +194,7 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
             columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
         )
         p_norms.update(cur_p_norms)
-
+    # TODO call the convert function here already and just return that dict
     return p_norms, mapping_columns_subquery_to_list_main_query
 
 
