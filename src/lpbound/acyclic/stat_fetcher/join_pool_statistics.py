@@ -53,7 +53,7 @@ def compute_join_pool_domain_size(
             else:
                 sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
                 domain_size = execute_fetchone_sql(con, sql)
-                print(sql, domain_size)
+                # print(sql, domain_size)
                 assert domain_size is not None and len(domain_size) > 0
                 l0 = domain_size[0]
 

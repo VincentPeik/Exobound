@@ -42,11 +42,11 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     query, _, _ = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
     if verbose:
         print(query)
-    p_norms, mapping_columns_subquery_to_main_query = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose,
-                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
-                                                                         condition_on_single_gby_columns=condition_on_single_gby_columns)
+    p_norms = _estimate_subquery(query, config, dump_lp_folder, verbose=verbose,
+                                 include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                 condition_on_single_gby_columns=condition_on_single_gby_columns)
 
-    norms_to_inject = convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_main_query)
+    norms_to_inject = p_norms
     # remove the CTEs
     ast = parse_one(query)
     ast.args.pop("with", None)
@@ -108,18 +108,17 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
 
 def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
                        include_stats_conditioned_on_gby: bool = False, condition_on_single_gby_columns: bool = False) -> \
-        tuple[
-            dict[tuple[str, str], dict[int, float | int]], dict[tuple[str, str], list[tuple[str, str]]]]:
+        dict[tuple[str, str], dict[int, float | int]]:
     """"""
     # TODO also need to insert CTEs' computed norms into other CTEs
     ast = parse_one(query)
     scope_root = build_scope(ast)
     p_norms = {}
-    mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
+
     for CTE in ast.find_all(exp.CTE):
         # CTE = ast.find(exp.CTE)
         subquery = CTE.find(exp.Select).sql()  # TODO what about multiple nested queries or similar
-
+        ast_subquery = parse_one(subquery)
         table_to_its_aliases = {}
         CTE_table_name = CTE.alias
         table_identifier = exp.to_identifier(CTE_table_name)
@@ -129,25 +128,24 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
             if table.this == table_identifier:
                 table_to_its_aliases[CTE_table_name].append(table.alias)
 
+        cur_mapping_columns_subquery_to_list_main_query: dict[AliasColPair, list[AliasColPair]] = {}
+
         for column in ast.find_all(exp.Column):
             # check for columns that are used in the main query.
             if column.table in table_to_its_aliases[CTE_table_name]:
-                src_scope: Scope = scope_root.sources[
-                    column.table]  # TODO check something like "src_scope == CTE.scope"
-                for res in src_scope.walk():
 
+                for res in ast_subquery.find_all(exp.Alias):
                     if isinstance(res, exp.Alias):
                         if res.alias == column.this.this:
                             og_table_name = res.this.table
                             og_attribute_name = res.this.this.this
                             mapping_key = (og_table_name.upper(), og_attribute_name)
                             tuple_to_add = (column.table.upper(), column.this.this)
-                            if mapping_key not in mapping_columns_subquery_to_list_main_query:
-                                mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
+                            if mapping_key not in cur_mapping_columns_subquery_to_list_main_query:
+                                cur_mapping_columns_subquery_to_list_main_query[mapping_key] = [tuple_to_add]
                             else:
-                                mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
-
-        ast_subquery = parse_one(subquery)
+                                cur_mapping_columns_subquery_to_list_main_query[mapping_key].append(tuple_to_add)
+        print(cur_mapping_columns_subquery_to_list_main_query)
         select_node = ast_subquery.find(exp.Select)
 
         # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
@@ -169,11 +167,14 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
             dump_lp_program_file = None
         if verbose:
             print(subquery)
-
+        print("subquer", subquery)
         columns_to_compute_norms_for_to_join_pool = {}
 
-        #add norms to inject from prev subqueries
-        norms_to_inject = convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_list_main_query)
+        # add norms to inject from prev subqueries
+        if p_norms:
+            norms_to_inject = p_norms
+        else:
+            norms_to_inject = None
         statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
                                                                             injected_norms=norms_to_inject,
                                                                             columns_to_compute_norms_for=columns_to_compute_norms_for,
@@ -193,9 +194,10 @@ def _estimate_subquery(query: str, config: LpBoundConfig, dump_lp_folder: str | 
             compute_p_norms=True,
             columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
         )
+        cur_p_norms = convert_p_norms_to_main_query_names(cur_p_norms, cur_mapping_columns_subquery_to_list_main_query)
         p_norms.update(cur_p_norms)
-    # TODO call the convert function here already and just return that dict
-    return p_norms, mapping_columns_subquery_to_list_main_query
+
+    return p_norms
 
 
 def _rename_cte_to_stubs(query: str, schema_data=None):
@@ -245,12 +247,21 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
             # renaming the attribute alias
             attr_alias.set("alias", stub_identifier)
 
-            # renaming all usages of the attribute in the main query
+            # renaming all usages of the attribute in the other sub-/main-queries
             main_query_ast = ast
             subquery_ast = main_query_ast.args.pop("with", None)
+
+            # renaming in main query
             for attribute_occurrence in main_query_ast.find_all(exp.Column):
                 if attribute_occurrence.this == alias_identifier:
                     attribute_occurrence.this.set("this", stub_identifier)
+
+            # renaming in other subqueries
+            for other_CTE in subquery_ast.find_all(exp.CTE):
+                if other_CTE.alias != CTE.alias:
+                    for attribute_occurrence in other_CTE.find_all(exp.Column):
+                        if attribute_occurrence.this == alias_identifier:
+                            attribute_occurrence.this.set("this", stub_identifier)
 
             main_query_ast.set("with", subquery_ast)
             ast = main_query_ast

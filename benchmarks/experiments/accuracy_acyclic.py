@@ -915,7 +915,7 @@ if __name__ == "__main__":
     # enable once to build benchmarks
     rebuild_benchmarks = False
     if rebuild_benchmarks:
-        # build_benchmarks("joblight", groupby=True)
+        build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
         build_benchmarks("tpcds", groupby=True)
         build_benchmarks("tpcds", groupby=False)
@@ -929,7 +929,7 @@ if __name__ == "__main__":
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
-        query_ids_to_process = [57]
+        query_ids_to_process = ["1-2xCTE-dep"]
         for query_id_to_run in query_ids_to_process:
             query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
             # shorted version with distinct instead of group-by
@@ -937,10 +937,6 @@ if __name__ == "__main__":
                 query = fd.read()
             extract_vars_to_update_schema(query, schema_path)
             query_compact = bring_sql_into_format(query, schema_data)
-            print(query_compact)
-            print("res", subquery_handling._rename_cte_to_stubs(query_compact, schema_data))
-
-            build_benchmarks("tpcds")
             # TODO automate creating those stub tables?
 
             config = LpBoundConfig(
