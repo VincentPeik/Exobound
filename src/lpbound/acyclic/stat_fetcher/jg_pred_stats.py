@@ -165,7 +165,8 @@ def _produce_groupby_domain_sizes_sql(vertex: Vertex, join_graph: JoinGraph, gro
 
 
 def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
-                               condition_on_single_gby_columns: bool = False) -> DomainSizeStats:
+                               condition_on_single_gby_columns: bool = False,
+                               injected_norms: dict[tuple[str, str], list[float]] | None = None) -> DomainSizeStats:
     """
     Fetch groupby domain sizes for all vertices.
     Returns a dictionary mapping [alias] -> domain_size
@@ -184,8 +185,14 @@ def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
         # TODO, do I really want to change all this here? (half-heartedly). Maybe my other changes allow to drop this function entirely?
         for groupby_vars_str in all_groupby_vars_strs:
             if len(v.groupby_vars) > 0:
-                sql = _produce_groupby_domain_sizes_sql(v, join_graph, groupby_vars_str)
-                # print(sql)
-                domain_size: int = execute_fetchone_sql(con, sql)[0]
-                statistics[(v.alias, groupby_vars_str)] = domain_size
+
+                if injected_norms and (v.alias, groupby_vars_str) in injected_norms:
+                    # overwriting with injected norms
+                    statistics[(v.alias, "*")] = int(injected_norms[(v.alias, groupby_vars_str)][0])
+                else:
+                    # TODO should never reach here if there are injected norms for this table/vertex v (?)
+                    sql = _produce_groupby_domain_sizes_sql(v, join_graph, groupby_vars_str)
+                    # print(sql)
+                    domain_size: int = execute_fetchone_sql(con, sql)[0]
+                    statistics[(v.alias, groupby_vars_str)] = domain_size
     return statistics

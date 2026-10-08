@@ -70,7 +70,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     domain_size_statistics: DomainSizeStats = {}
     # TODO maybe check is_groupby and include_stats_conditioned_on_gby
     if jg.is_groupby:  # and include_stats_conditioned_on_gby: # TODO test some more here
-        domain_size_statistics = fetch_groupby_domain_sizes(con, jg, condition_on_single_gby_columns)
+        domain_size_statistics = fetch_groupby_domain_sizes(con, jg, condition_on_single_gby_columns, injected_norms)
 
         manually_add_domain_sizes = True  # TODO
         # TODO check if here is the best place, maybe move to the fetch_groupby_domain_sizes function

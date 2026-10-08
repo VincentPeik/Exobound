@@ -939,8 +939,7 @@ if __name__ == "__main__":
             "Estimate no gby": {"include_stats_conditioned_on_gby": False, "condition_on_single_gby_columns": False}
         }
 
-        # query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"] #"4", "11", "24a", "29a" all take a long time
-        query_ids_to_process = ["1-2xCTE-dep"]
+        query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"] #"4", "11", "24a", "29a" all take a long time
         true_cardinalities = {"1": 49933, "30": 636, "34": 353, "1-2xCTE": 49933, "1-2xCTE-dep": 34832, "24a": 2,
                               "39a": 45000,
                               "46": 10240, "47": 661716377, "57": 3467601}
