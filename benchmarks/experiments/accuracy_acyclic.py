@@ -1,12 +1,12 @@
 import copy
 import json
 import os
+import pprint
 
 import numpy as np
 from duckdb import DuckDBPyConnection
 
 from lpbound.acyclic.join_graph.sql_parser import parse_sql_query_to_join_graph
-from lpbound.solver import subquery_handling
 from lpbound.utils.types import AliasColPair
 from matplotlib import pyplot as plt
 from tqdm import tqdm
@@ -175,7 +175,6 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
             result_dictionary["single_gbys_l" + str(p)] = norms_list
 
-    print(result_dictionary)
     result = pd.DataFrame(result_dictionary)
     result.sort_values("QueryID", inplace=True)
 
@@ -329,7 +328,7 @@ def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
 
 def compute_outputs_true_lp_norms(benchmark: str = "joblight",
                                   overwrite_columns_to_compute_norms_for: list[AliasColPair] | None = None,
-                                  workload_file=None, schema_data: BenchmarkSchema = None):
+                                  workload_file=None, schema_data: BenchmarkSchema | None = None):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
@@ -338,7 +337,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
     result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
 
     wrote_once = False
-    if workload_file == None:
+    if workload_file is None:
         workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
     # read the query from the workload file
     with open(workload_file, "r") as f:
@@ -877,19 +876,16 @@ def write_subqueries_to_file(query_ids_to_process=[1, 30],
             fd.write(subquery + "\n")
 
 
-if __name__ == "__main__":
-    import matplotlib
-
-    matplotlib.rcParams.update({'font.size': 18})
-
+def plot_full_query_estimations(data_estimates=None, x_labels=("1", "30", "34")):
+    if data_estimates is None:
+        data_estimates = {
+            'True Cardinality': (49933, 636, 353),
+            'Estimate': (81041, 18542, 240000),
+            'Estimate single group-bys': (81041, 18542, 240000),
+            'Estimate no gby': (81041, 18542, 2750554),
+        }
     plt.figure(dpi=1200)
-    x_labels = ("1", "30", "34")
-    data_estimates = {
-        'True Cardinality': (49933, 636, 353),
-        'Estimate': (81041, 18542, 240000),
-        'Estimate single group-bys': (81041, 18542, 240000),
-        'Estimate no gby': (81041, 18542, 2750554),
-    }
+
     labels = list(data_estimates.keys())
     data = np.array(list(data_estimates.values()))
 
@@ -912,6 +908,12 @@ if __name__ == "__main__":
 
     plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.png", dpi=1200)
 
+
+if __name__ == "__main__":
+    import matplotlib
+
+    matplotlib.rcParams.update({'font.size': 18})
+
     # enable once to build benchmarks
     rebuild_benchmarks = False
     if rebuild_benchmarks:
@@ -929,7 +931,26 @@ if __name__ == "__main__":
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
             schema_data = json.load(fd)
+
+        method_to_args = {
+            "Estimate": {"include_stats_conditioned_on_gby": True, "condition_on_single_gby_columns": False},
+            "Estimate single group-bys": {"include_stats_conditioned_on_gby": True,
+                                          "condition_on_single_gby_columns": True},
+            "Estimate no gby": {"include_stats_conditioned_on_gby": False, "condition_on_single_gby_columns": False}
+        }
+
+        # query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"] #"4", "11", "24a", "29a" all take a long time
         query_ids_to_process = ["1-2xCTE-dep"]
+        true_cardinalities = {"1": 49933, "30": 636, "34": 353, "1-2xCTE": 49933, "1-2xCTE-dep": 34832, "24a": 2,
+                              "39a": 45000,
+                              "46": 10240, "47": 661716377, "57": 3467601}
+        result_dict = {
+            "True Cardinality": [true_cardinalities[str(id)] for id in query_ids_to_process],
+            "Estimate": [],
+            "Estimate single group-bys": [],
+            "Estimate no gby": [],
+        }
+
         for query_id_to_run in query_ids_to_process:
             query_location = f"{LpBoundPaths.BENCHMARKS_DIR}/workloads/tpcds/individual_queries/{query_id_to_run}.sql"
             # shorted version with distinct instead of group-by
@@ -948,15 +969,11 @@ if __name__ == "__main__":
             )
 
             lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
-            condition_on_single_gby_columns = False
-            use_gby_cond = True
-            card_est = estimate_p_norms(query_compact, config, lp_folder, verbose=False,
-                                        include_stats_conditioned_on_gby=use_gby_cond,
-                                        condition_on_single_gby_columns=condition_on_single_gby_columns)
-            print("condition_on_single_gby_columns =", condition_on_single_gby_columns, "query_id=", query_id_to_run,
-                  card_est)
-            # TODO do some true_card, est_card, est_card_single_gby plot
-            # TODO or just manually collect them, then plot
+            for method, args in method_to_args.items():
+                card_est, _ = estimate_p_norms(query_compact, config, lp_folder, verbose=False, **args)
+                result_dict[method].append(card_est)
+
+        plot_full_query_estimations(result_dict, query_ids_to_process)
         exit()
 
     benchmarks_to_use = [

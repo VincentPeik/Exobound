@@ -88,26 +88,26 @@ def add_domain_size_inequalities(
     """
     counter = 1
 
-    for alias, domain_size in domain_size_statistics.items():
-
+    for (table_alias, conditioned_groupby_column), domain_size in domain_size_statistics.items():
+        conditioned_columns_list = conditioned_groupby_column.lower().split("|")
         matching_gby_pools = []
+        all_gby_pools = []
         if columns_to_compute_norms_for_to_join_pool is not None:
-            for col_alias, groupby_col in columns_to_compute_norms_for_to_join_pool.keys():
-                if col_alias == alias:
-                    # TODO currently assuming all groupby vars are getting passed and only 1 groupby set per table
-                    # TODO implement some handling for the use_single_group_by var version...
-                    # TODO probably with the same expansion of the domainsize_statistics dict that is already implemented
-                    #  for the normal stats dict, i.e. also including on what the stat is conditioned on
-                    pool_id = columns_to_compute_norms_for_to_join_pool[(col_alias, groupby_col)]
-                    matching_gby_pools.append(str(pool_id))
+            for other_table_alias, groupby_col in columns_to_compute_norms_for_to_join_pool.keys():
+                if other_table_alias == table_alias:
+                    pool_id = columns_to_compute_norms_for_to_join_pool[(other_table_alias, groupby_col)]
+                    all_gby_pools.append(str(pool_id))
+                    if groupby_col in conditioned_columns_list:
+                        matching_gby_pools.append(str(pool_id))
         if matching_gby_pools:
             groupby_vars_entropy = entropy(matching_gby_pools)
         else:
-            groupby_vars_entropy = entropy([f"0{alias}"])
+            # mostly handling the "*" introduced by norms injections
+            groupby_vars_entropy = entropy([f"0{table_alias}"] + all_gby_pools)
 
         constraint, contraint_id = (
             lp_variables[groupby_vars_entropy] <= np.log2(float(domain_size)),
-            f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size}) | inf | {alias}.*",
+            f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size}) | inf | {table_alias}.*",
         )
         if verbose:
             print(f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size})")
@@ -123,5 +123,5 @@ def get_groupby_objective_entropy(
     Get the groupby objective entropy.
     """
     # TODO could use this function more
-    groupby_vars = [f"0{alias}" for alias in domain_size_statistics.keys()]
+    groupby_vars = [f"0{alias}" for (alias, _) in domain_size_statistics.keys()]
     return entropy(groupby_vars)

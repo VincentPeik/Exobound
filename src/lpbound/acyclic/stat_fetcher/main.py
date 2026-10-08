@@ -69,7 +69,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
 
     domain_size_statistics: DomainSizeStats = {}
     # TODO maybe check is_groupby and include_stats_conditioned_on_gby
-    if jg.is_groupby: # and include_stats_conditioned_on_gby: # TODO test some more here
+    if jg.is_groupby:  # and include_stats_conditioned_on_gby: # TODO test some more here
         domain_size_statistics = fetch_groupby_domain_sizes(con, jg, condition_on_single_gby_columns)
 
         manually_add_domain_sizes = True  # TODO
@@ -78,7 +78,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
         if injected_norms and manually_add_domain_sizes:
             lowest_l1_per_table = {}
             for (table, column) in injected_norms.keys():
-                if table in domain_size_statistics:
+                if any([table_alias == table for (table_alias, _) in domain_size_statistics.keys()]):
                     l0_upper_bound = int(injected_norms[(table, column)][0])
                     if table in lowest_l1_per_table:
                         lowest_l1_per_table[table] = min(lowest_l1_per_table[table], l0_upper_bound)
@@ -87,7 +87,9 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                     # TODO also check if the min of l0s/l1s is the correct thing for domain size? Like it should for the groupby_column
 
             for table, domain_size in lowest_l1_per_table.items():
-                domain_size_statistics[table] = domain_size
+                domain_size_statistics[
+                    table, "*"] = domain_size
+                # TODO probably get different sets for each possible conditioning?
 
     # print("----> domain_size_statistics: ", domain_size_statistics)
     for key, value in statistics.items():

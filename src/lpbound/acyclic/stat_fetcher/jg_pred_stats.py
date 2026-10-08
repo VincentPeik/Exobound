@@ -172,8 +172,8 @@ def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
     """
     statistics: DomainSizeStats = {}
     for v in join_graph.vertices.values():
-        # TODO differentiate here
-        use_differentiation = False
+        # TODO use differentiate here
+        use_differentiation = True
         if condition_on_single_gby_columns and use_differentiation:
             all_groupby_vars_strs = v.groupby_vars
         else:
@@ -187,6 +187,5 @@ def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
                 sql = _produce_groupby_domain_sizes_sql(v, join_graph, groupby_vars_str)
                 # print(sql)
                 domain_size: int = execute_fetchone_sql(con, sql)[0]
-                statistics[v.alias] = domain_size
-                # statistics[(v.alias, groupby_vars_str)] = domain_size
+                statistics[(v.alias, groupby_vars_str)] = domain_size
     return statistics
