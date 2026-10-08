@@ -1,4 +1,4 @@
--- TPC-DS Query 64
+-- TPC-DS Query 64 --# TODO just too many joining tables in cross:sales CTE
 with cs_ui as
          (select cs_item_sk
                , sum(cs_ext_list_price)                                       as sale
