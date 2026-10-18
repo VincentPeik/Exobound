@@ -19,7 +19,8 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                                columns_to_compute_norms_for: list[AliasColPair] | None = None,
                                mapping_container: dict[AliasColPair, int] | None | None = None,
                                include_stats_conditioned_on_gby: bool = False,
-                               condition_on_single_gby_columns: bool = False) -> tuple[
+                               condition_on_single_gby_columns: bool = False,
+                               use_prefix_trick=True) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
@@ -57,14 +58,15 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             mapping_container[pair] = new_fake_pool_id
 
     # Use the standalone fetch_statistics function
-    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms)
+    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, use_prefix_trick)
 
     if include_stats_conditioned_on_gby and not injected_norms:
         # TODO if injected norms are present -> stub tables -> don't need/have these added statistics? TODO Though if there are other joined tables for those it still makes sense
         # Also injecting extra stats conditioned on individual group by columns or similar could be helpful, idk...
         statistics_conditioned_on_group_by_columns = _fetch_statistics(con, jg, config.p_max, injected_norms,
                                                                        condition_on_group_by_vars=True,
-                                                                       condition_on_single_gby_columns=condition_on_single_gby_columns)
+                                                                       condition_on_single_gby_columns=condition_on_single_gby_columns,
+                                                                       use_prefix_trick=use_prefix_trick)
         statistics.update(statistics_conditioned_on_group_by_columns)
 
     domain_size_statistics: DomainSizeStats = {}
@@ -74,7 +76,7 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
 
         manually_add_domain_sizes = True  # TODO
         # TODO check if here is the best place, maybe move to the fetch_groupby_domain_sizes function
-        # injecting l1 norm as an upper bound on domain_size
+        # using l1 norm as an upper bound on domain_size
         if injected_norms and manually_add_domain_sizes:
             lowest_l1_per_table = {}
             for (table, column) in injected_norms.keys():
@@ -108,7 +110,8 @@ def fetch_statistics_for_query_conditioned_on_gby(join_graph: JoinGraph, config:
 
 def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
                       injected_norms: dict[tuple[str, str], list[float]] | None = None,
-                      condition_on_group_by_vars: bool = False, condition_on_single_gby_columns: bool = False) -> dict[
+                      condition_on_group_by_vars: bool = False, condition_on_single_gby_columns: bool = False,
+                      use_prefix_trick=True) -> dict[
     tuple[str, str, str], list[float]]:
     """
     Main function to fetch all statistics for a join graph.
@@ -127,13 +130,13 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
                                                                                 condition_on_group_by_vars=condition_on_group_by_vars,
                                                                                 condition_on_single_gby_columns=condition_on_single_gby_columns)
 
-    # print(statistics)
     # 3. Compute join pool domain sizes
     compute_join_pool_domain_sizes(con, join_graph, statistics, injected_norms)
 
     # 4. Compute base norms
     statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms,
                                   condition_on_group_by_vars=condition_on_group_by_vars,
-                                  condition_on_single_gby_columns=condition_on_single_gby_columns)
+                                  condition_on_single_gby_columns=condition_on_single_gby_columns,
+                                  use_prefix_trick=use_prefix_trick)
     # print(statistics)
     return statistics

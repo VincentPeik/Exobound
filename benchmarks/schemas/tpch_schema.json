@@ -1,0 +1,128 @@
+{
+    "name": "tpcds",
+    "relations": {
+        "NATION": {
+            "N_NATIONKEY": "float",
+            "N_NAME": "str",
+            "N_REGIONKEY": "float",
+            "N_COMMENT": "str"
+        },
+        "REGION": {
+            "R_REGIONKEY": "float",
+            "R_NAME": "str",
+            "R_COMMENT": "str"
+        },
+        "PART": {
+            "P_PARTKEY": "float",
+            "P_NAME": "str",
+            "P_MFGR": "str",
+            "P_BRAND": "str",
+            "P_TYPE": "str",
+            "P_SIZE": "float",
+            "P_CONTAINER": "str",
+            "P_RETAILPRICE": "float",
+            "P_COMMENT": "str"
+        },
+        "SUPPLIER": {
+            "S_SUPPKEY": "float",
+            "S_NAME": "str",
+            "S_ADDRESS": "str",
+            "S_NATIONKEY": "float",
+            "S_PHONE": "str",
+            "S_ACCTBAL": "float",
+            "S_COMMENT": "str"
+        },
+        "PARTSUPP": {
+            "PS_PARTKEY": "float",
+            "PS_SUPPKEY": "float",
+            "PS_AVAILQTY": "float",
+            "PS_SUPPLYCOST": "float",
+            "PS_COMMENT": "str"
+        },
+        "CUSTOMER": {
+            "C_CUSTKEY": "float",
+            "C_NAME": "str",
+            "C_ADDRESS": "str",
+            "C_NATIONKEY": "float",
+            "C_PHONE": "str",
+            "C_ACCTBAL": "float",
+            "C_MKTSEGMENT": "str",
+            "C_COMMENT": "str"
+        },
+        "ORDERS": {
+            "O_ORDERKEY": "float",
+            "O_CUSTKEY": "float",
+            "O_ORDERSTATUS": "str",
+            "O_TOTALPRICE": "float",
+            "O_ORDERDATE": "str",
+            "O_ORDERPRIORITY": "str",
+            "O_CLERK": "str",
+            "O_SHIPPRIORITY": "float",
+            "O_COMMENT": "str"
+        },
+        "LINEITEM": {
+            "L_ORDERKEY": "float",
+            "L_PARTKEY": "float",
+            "L_SUPPKEY": "float",
+            "L_LINENUMBER": "float",
+            "L_QUANTITY": "float",
+            "L_EXTENDEDPRICE": "float",
+            "L_DISCOUNT": "float",
+            "L_TAX": "float",
+            "L_RETURNFLAG": "str",
+            "L_LINESTATUS": "str",
+            "L_SHIPDATE": "str",
+            "L_COMMITDATE": "str",
+            "L_RECEIPTDATE": "str",
+            "L_SHIPINSTRUCT": "str",
+            "L_SHIPMODE": "str",
+            "L_COMMENT": "str"
+        }
+    },
+    "join_variables": {},
+    "equality_predicate_variables": {},
+    "range_predicate_variables": {},
+    "fk_pk_joins_dict": {},
+    "groupby_variables": {
+        "NATION": [
+            [
+                "*"
+            ]
+        ],
+        "REGION": [
+            [
+                "*"
+            ]
+        ],
+        "PART": [
+            [
+                "*"
+            ]
+        ],
+        "SUPPLIER": [
+            [
+                "*"
+            ]
+        ],
+        "PARTSUPP": [
+            [
+                "*"
+            ]
+        ],
+        "CUSTOMER": [
+            [
+                "*"
+            ]
+        ],
+        "ORDERS": [
+            [
+                "*"
+            ]
+        ],
+        "LINEITEM": [
+            [
+                "*"
+            ]
+        ]
+    }
+}

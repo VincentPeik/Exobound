@@ -74,7 +74,6 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
             og_attribute_name = alias_node.this.this.this
             mapping_key = (og_table_name.upper(), og_attribute_name)
             columns_to_compute_norms_for.append(mapping_key)
-        #  -> also if the main query has a group by that could improve/impact the estimate? (kind of not nice from a code quality/independence aspect)
         columns_to_compute_norms_for_to_join_pool = {}
     else:
         columns_to_compute_norms_for = None

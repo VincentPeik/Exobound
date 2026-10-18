@@ -27,8 +27,9 @@ class LpBoundPaths:
         "jobrange": "imdb",
         "stats": "stats",
         "subgraph_matching": "dblp",
-        "sqlstorm_job": "imdb",
         "tpcds": "tpcds",
+        "sqlstorm_job": "imdb",
+        "sqlstorm_tpc-ds": "tpcds",
     }
 
     # Used for duckdb to find the database name
@@ -40,6 +41,7 @@ class LpBoundPaths:
         "subgraph_matching": "subgraph_matching",
         "sqlstorm_job": "imdb",
         "tpcds": "tpcds",
+        "sqlstorm_tpc-ds": "tpcds",
     }
 
     GROUPBY_DB_NAME_DICT: dict[str, str] = {
