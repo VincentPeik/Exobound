@@ -135,6 +135,11 @@ def run_base_lp_solver(
 
         p_norms: dict[AliasColPair, dict[int, float]] = {}  # column -> p -> norm
 
+        if overwrite_p:
+            ps_to_compute = [overwrite_p]
+        else:
+            ps_to_compute = range(0, 11 + 1)
+
         if is_groupby:
             groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
             sorted_groupby_pools = sorted(list(set(groupby_pools)))
@@ -161,16 +166,14 @@ def run_base_lp_solver(
 
             target_var = str(columns_to_compute_norms_for_to_join_pool[col_to_compute_for])
 
-            if overwrite_p:
-                ps_to_compute = [overwrite_p]
-            else:
-                ps_to_compute = range(1, 11 + 1)
-
             for p in ps_to_compute:  # TODO also get this from the LPBound config or another function argument?
                 if overwrite_p is not None:
                     p = overwrite_p
                 if compute_p_norms:
-                    if p == 11:  # l_inf norm
+                    if p == 0:
+                        # max h(join_var)
+                        solver.Maximize(lp_variables[target_var])
+                    elif p == 11:  # l_inf norm
                         # max h(All_vars) - h(join_var)
                         solver.Maximize(lp_variables[objective_entropy] - lp_variables[target_var])
                     else:
@@ -217,15 +220,18 @@ def run_base_lp_solver(
                         else:
                             target_var = str(max(join_pool_map.values()))
 
-                        for p in list(range(1, 11 + 1)):
-                            if p == 11:  # l_inf norm
+                        for p in ps_to_compute:
+                            if p == 0:
+                                # max h(join_var)
+                                norm_estimate = lp_variables[target_var].solution_value()
+                            elif p == 11:  # l_inf norm
                                 norm_estimate = lp_variables[objective_entropy].solution_value() - lp_variables[
                                     target_var].solution_value()
-                                p_norms[col_to_compute_for][p] = 2 ** norm_estimate
                             else:
                                 norm_estimate = lp_variables[objective_entropy].solution_value() - (p - 1) / p * \
                                                 lp_variables[target_var].solution_value()
-                                p_norms[col_to_compute_for][p] = 2 ** norm_estimate
+
+                            p_norms[col_to_compute_for][p] = 2 ** norm_estimate
                     if timer:
                         time_after = time.perf_counter()
                         timer.add_time(time_after - time_before)

@@ -1,3 +1,5 @@
+from asyncio import InvalidStateError
+
 from duckdb import DuckDBPyConnection
 
 from lpbound.acyclic.join_graph.join_graph import JoinGraph
@@ -188,9 +190,11 @@ def fetch_groupby_domain_sizes(con: DuckDBPyConnection, join_graph: JoinGraph,
 
                 if injected_norms and (v.alias, groupby_vars_str) in injected_norms:
                     # overwriting with injected norms
-                    statistics[(v.alias, "*")] = int(injected_norms[(v.alias, groupby_vars_str)][0])
+                    statistics[(v.alias, groupby_vars_str)] = int(injected_norms[(v.alias, groupby_vars_str)][0])
                 else:
                     # TODO should never reach here if there are injected norms for this table/vertex v (?)
+                    if injected_norms and any([inj_alias == v.alias for (inj_alias, _) in injected_norms.keys()]):
+                        raise InvalidStateError
                     sql = _produce_groupby_domain_sizes_sql(v, join_graph, groupby_vars_str)
                     # print(sql)
                     domain_size: int = execute_fetchone_sql(con, sql)[0]

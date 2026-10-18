@@ -1,4 +1,5 @@
 from duckdb import DuckDBPyConnection
+from lpbound.acyclic.stat_fetcher import join_pool_statistics
 
 from lpbound.acyclic.join_graph.join_graph import JoinGraph
 from lpbound.acyclic.join_graph.vertex import Vertex
@@ -33,7 +34,7 @@ def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int,
 def fetch_base_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str, str], list[float]], max_p: int,
         injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False,
-        condition_on_single_gby_columns: bool = False) -> \
+        condition_on_single_gby_columns: bool = False, use_prefix_trick=True) -> \
         dict[tuple[str, str, str], list[float]]:
     """
     Fetch base norms for all join columns.
@@ -63,14 +64,22 @@ def fetch_base_norms(
                     continue  # skipping the usual logic, as it doesn't work anymore with injected domain size
 
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
-                prefix_value = join_graph.join_pool_domain_size[pool_id]
+                if use_prefix_trick:
+                    prefix_value = join_graph.join_pool_domain_size[pool_id]
+                else:
+                    # use the base table's domain size for the prefix trick, i.e. nothing gets cut -> no trick used
+                    sql = join_pool_statistics.produce_domain_size_sql(v, join_column, join_graph.is_groupby)
+                    domain_size_base_table = execute_fetchone_sql(con, sql)
+                    assert domain_size_base_table is not None and len(domain_size_base_table) > 0
+                    l0 = domain_size_base_table[0]
+                    prefix_value = l0
 
                 sql = _produce_base_norms_sql(v, join_column, prefix_value, max_p, join_graph.is_groupby,
                                               groupby_vars_name_to_use)
                 # print(sql)
                 norms = execute_fetchone_sql(con, sql)
                 assert norms is not None and len(norms) > 0
-                assert any(norms)  # checks for each norm not None
+                assert all(norms)  # checks for each norm not None
 
                 if groupby_vars_name_to_use is None:
                     groupby_vars_name_to_use = "*"

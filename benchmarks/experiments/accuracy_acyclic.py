@@ -73,7 +73,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     method_to_p_norms_per_p = {}
 
     # the dictionary goes p -> list of p-norms with that specific p
-    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (list(range(1, 11 + 1)))}
+    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (list(range(0, 11 + 1)))}
 
     this_query_ids: list[str] = []
 
@@ -175,6 +175,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
             result_dictionary["single_gbys_l" + str(p)] = norms_list
 
+    print(result_dictionary.keys())
     result = pd.DataFrame(result_dictionary)
     result.sort_values("QueryID", inplace=True)
 
@@ -408,7 +409,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     true_norms_dict = true_norms_df.to_dict()
     estimated_norms_dict = estimated_norms_df.to_dict()
 
-    p_values = list(range(1, 11 + 1))
+    p_values = list(range(0, 11 + 1))
 
     # TODO integrate better
     prefix_to_use = "single_gbys"  # "loose_est" for the fast_compute of p_norms and "single_gbys" for the version with single gby condition
@@ -471,8 +472,9 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
     plt.figure()
     width = 0.2
-    positions_A = [i - width for i in range(1, 12)]
-    positions_B = [i + width for i in range(1, 12)]
+    positions_A = [i - width for i in
+                   p_values]  # TODO should still start at 1 though, as to lot splill to the left of y axis
+    positions_B = [i + width for i in p_values]
 
     plt.boxplot([[overestimation_dict[query_id][p] for query_id in overestimation_dict.keys()] for p in p_values],
                 label="using multiple LPs", positions=positions_A, widths=0.25)
@@ -482,7 +484,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
              for p in p_values], label=prefix_to_use, positions=positions_B, widths=0.25,
             boxprops=dict(color="red"))
 
-    plt.xticks(np.arange(1, 12), [str(p) for p in range(1, 12)])
+    plt.xticks(np.arange(0, 12), [str(p) for p in p_values])
     plt.yscale('log')
     plt.ylabel("overestimation quotient (log-scale)")
     plt.legend()
@@ -667,6 +669,7 @@ def _extract_join_vars_group_by_vars(query):
     group_by_column_sets = []
     join_columns = set()
     equality_columns = set()
+    range_columns = set()
     for select_node in ast.find_all(exp.Select):
         # finding group_by columns
         current_group_by_set = set()
@@ -689,12 +692,17 @@ def _extract_join_vars_group_by_vars(query):
                 # equality predicates...
                 if isinstance(cond.right, exp.Literal):
                     equality_columns.add(cond.left.sql())
-        # TODO range predicates?
-    return group_by_column_sets, join_columns, equality_columns
+            # TODO range predicates:
+            for range_expression in [exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between]:
+                for cond in select_node.args["where"].find_all(range_expression):
+                    if isinstance(cond.right, exp.Literal):
+                        range_columns.add(cond.left.sql())
+            # TODO BETWEEN might need special handling?
+    return group_by_column_sets, join_columns, equality_columns, range_columns
 
 
 def extract_vars_to_update_schema(query, schema_path):
-    group_by_column_sets, join_columns, equality_columns = _extract_join_vars_group_by_vars(query)
+    group_by_column_sets, join_columns, equality_columns, range_columns = _extract_join_vars_group_by_vars(query)
     short_to_table_dict = {}
     with open(schema_path, "r") as fd:
         json_dictionary = json.loads(fd.read())
@@ -715,6 +723,7 @@ def extract_vars_to_update_schema(query, schema_path):
 
     table_to_join_vars_dict = {}
     table_to_equality_vars_dict = {}
+    table_to_range_vars_dict = {}
     table_to_group_by_sets_dict = {}
 
     # TODO that kind of extracting just doesn't seem to work well with table/column aliases from subqueries being reused in the main queries
@@ -723,12 +732,12 @@ def extract_vars_to_update_schema(query, schema_path):
     # TODO also try to skip CTEs newly created attributes completely?
     # Adding them to the schema.json
     for column in join_columns:
-        # TODO current workaround, fix proper later, maybe
-        # skipping all columns that are qualified with an alias. Hopefully those should mostly be CTE results, which don't need/shouldn't have entries in the schema
+        # TODO skip stuff from CTEs
         if "." in column:
-            continue
-        table_shorthand = column.split("_")[0]
-        table = short_to_table_dict[table_shorthand]
+            table, column = column.split(".", maxsplit=1)
+        else:
+            table_shorthand = column.split("_")[0]
+            table = short_to_table_dict[table_shorthand]
         if table not in table_to_join_vars_dict:
             table_to_join_vars_dict[table] = [column]
         else:
@@ -736,13 +745,27 @@ def extract_vars_to_update_schema(query, schema_path):
 
     for column in equality_columns:
         if "." in column:
-            continue
-        table_shorthand = column.split("_")[0]
-        table = short_to_table_dict[table_shorthand]
+            table, column = column.split(".", maxsplit=1)
+        else:
+            table_shorthand = column.split("_")[0]
+            table = short_to_table_dict[table_shorthand]
+
         if table not in table_to_equality_vars_dict:
             table_to_equality_vars_dict[table] = [column]
         else:
             table_to_equality_vars_dict[table].append(column)
+
+    for column in range_columns:
+        if "." in column:
+            table, column = column.split(".", maxsplit=1)
+        else:
+            table_shorthand = column.split("_")[0]
+            table = short_to_table_dict[table_shorthand]
+
+        if table not in table_to_range_vars_dict:
+            table_to_range_vars_dict[table] = [column]
+        else:
+            table_to_range_vars_dict[table].append(column)
 
     for group_by_set in group_by_column_sets:
         current_sets = {}
@@ -787,6 +810,16 @@ def extract_vars_to_update_schema(query, schema_path):
                 eq_var = eq_var.upper()
                 if eq_var not in json_dictionary["equality_predicate_variables"][table]:
                     json_dictionary["equality_predicate_variables"][table].append(eq_var)
+
+        for table, range_vars in table_to_range_vars_dict.items():
+            table = table.upper()
+            if not table in json_dictionary["range_predicate_variables"]:
+                json_dictionary["range_predicate_variables"][table] = []
+
+            for range_var in range_vars:
+                range_var = range_var.upper()
+                if range_var not in json_dictionary["range_predicate_variables"][table]:
+                    json_dictionary["range_predicate_variables"][table].append(range_var)
 
         for table, group_by_sets in table_to_group_by_sets_dict.items():
             table = table.upper()
@@ -904,12 +937,130 @@ def plot_full_query_estimations(data_estimates=None, x_labels=("1", "30", "34"))
     # ax.set_yscale("log")
     ax.legend()
     ax.legend()
+    plt.yscale("log")
     plt.tight_layout()
 
     plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.png", dpi=1200)
 
 
+# from https://stackoverflow.com/a/73248888
+def get_values_with_key_from_nested_json(data, key):
+    if isinstance(data, list):
+        # check nested elements
+        for item in data:
+            yield from get_values_with_key_from_nested_json(item, key)
+
+    elif isinstance(data, dict):
+        # check key in dictionary
+        if key in data.keys():
+            yield data[key]
+
+        # check nested elements
+        for item in data.values():
+            yield from get_values_with_key_from_nested_json(item, key)
+
+
+def count_join_occurrences():
+    # TODO need schemas for the other stackoverflow versions...
+    for benchmark in ["joblight", "sqlstorm_tpc-ds",
+                      "sqlstorm_tpc-h",
+                      "sqlstorm_stackoverflow", "sqlstorm_job",
+                      "sqlstorm_stackoverflow", "sqlstorm_job",
+                      "tpcds"
+                      ]:
+        benchmark_to_schema = {
+            # "sqlstorm_tpc-ds" : "tpcds",
+            "sqlstorm_tpc-h": "tpch",
+            "sqlstorm_stackoverflow": "stats",
+            "sqlstorm_job": "joblight",
+        }
+        if benchmark in benchmark_to_schema:
+            benchmark_schema_name = benchmark_to_schema[benchmark]
+        else:
+            benchmark_schema_name = benchmark
+        schema_path = f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark_schema_name}_schema.json"
+        with open(schema_path, "r") as f:
+            schema_data: BenchmarkSchema = json.load(f)
+        db_manager = DatabaseManager(benchmark_schema=schema_data)
+        con = db_manager.create_or_load_db(read_only=False)
+        queries_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+        with open(queries_file, "r") as f:
+            queries = f.readlines()
+
+        global_join_types_to_count = {}
+        join_types_to_number_queries = {}
+        num_counted = 0
+        count_skipped = 0
+        i = 0
+        for query in queries:
+            i = i + 1
+            try:
+                _, res = con.execute("explain (format JSON)" + query).fetchone()
+            except Exception as e:
+                # print(f"cannot handle {benchmark} query: {query}")
+                count_skipped += 1
+                # print(e)
+                continue
+            num_counted += 1
+
+            json_data = json.loads(res)
+            join_list = list(get_values_with_key_from_nested_json(json_data, "Join Type"))
+            join_types = set(join_list)
+
+            cur_join_types_to_count = {join_type: len([x for x in join_list if x == join_type]) for join_type in
+                                       join_types}
+
+            for key, count in cur_join_types_to_count.items():
+                if key not in join_types_to_number_queries:
+                    global_join_types_to_count[key] = count
+                    join_types_to_number_queries[key] = 1
+                else:
+                    global_join_types_to_count[key] += count
+                    join_types_to_number_queries[key] += 1
+        print(benchmark)
+        print("count join types total", global_join_types_to_count)
+        print("count queries with join types", join_types_to_number_queries)
+        print("count queries considered", num_counted)
+        print("count queries not supported by DuckDB (or schema)", count_skipped)
+        print("")
+        print("")
+
+
+sql_storm_semi_query = """SELECT COUNT(*)                AS total_sales,
+                                 SUM(ws_ext_sales_price) AS total_revenue,
+                                 AVG(ws_quantity)        AS avg_quantity_per_sale
+                          FROM web_sales
+                          -- WHERE ws_sold_date_sk BETWEEN 2450000 AND 2450500 -- no entries in that range. lowest is 2450816 (on SF=10)
+                          WHERE ws_sold_date_sk BETWEEN 2450000 AND 2450817
+                            AND ws_ship_mode_sk IN
+                              -- (SELECT sm_ship_mode_sk FROM ship_mode WHERE sm_type = 'Standard') -- no sm_type 'Standard' either. Could e.g. be 'EXPRESS'
+                                (SELECT sm_ship_mode_sk FROM ship_mode WHERE sm_type = 'EXPRESS')
+                          GROUP BY ws_ship_mode_sk
+--ORDER BY total_revenue DESC;"""
+
+tpcds_q3 = """select dt.d_year
+                   , item.i_brand_id     brand_id
+                   , item.i_brand        brand
+                   , sum(ss_sales_price) sum_agg
+              from date_dim dt
+                 , store_sales
+                 , item
+              where dt.d_date_sk = store_sales.ss_sold_date_sk
+                and store_sales.ss_item_sk = item.i_item_sk
+                and item.i_manufact_id = 816
+                and dt.d_moy = 11
+              group by dt.d_year
+                     , item.i_brand
+                     , item.i_brand_id
+              order by dt.d_year
+                     , sum_agg desc
+                     , brand_id limit 100; """
 if __name__ == "__main__":
+
+    count_joins = False
+    if count_joins:
+        count_join_occurrences()
+        exit()
     import matplotlib
 
     matplotlib.rcParams.update({'font.size': 18})
@@ -926,7 +1077,7 @@ if __name__ == "__main__":
     if re_write_subqueries:
         write_subqueries_to_file([1])
 
-    run_tpcds_full_query_estimation = True
+    run_tpcds_full_query_estimation = False
     if run_tpcds_full_query_estimation:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
@@ -939,10 +1090,9 @@ if __name__ == "__main__":
             "Estimate no gby": {"include_stats_conditioned_on_gby": False, "condition_on_single_gby_columns": False}
         }
 
-        query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"] #"4", "11", "24a", "29a" all take a long time
+        query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"]  # "4", "11", "24a", "29a" all take a long time
         true_cardinalities = {"1": 49933, "30": 636, "34": 353, "1-2xCTE": 49933, "1-2xCTE-dep": 34832, "24a": 2,
-                              "39a": 45000,
-                              "46": 10240, "47": 661716377, "57": 3467601}
+                              "39a": 45000, "46": 10240, "47": 661716377, "57": 3467601}
         result_dict = {
             "True Cardinality": [true_cardinalities[str(id)] for id in query_ids_to_process],
             "Estimate": [],

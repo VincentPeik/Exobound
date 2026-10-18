@@ -22,8 +22,6 @@ from store_conv
  --ctr1.ctr_total_return > (select avg(ctr_total_return) * 1.2
         --                        from customer_total_return ctr2
         --                         where ctr1.ctr_store_sk = ctr2.ctr_store_sk)
-  -- and
-
   -- and s_state = 'TN' --'SD' #replaced SD with TN, as there are no matching tuples with 'SD' in sf=1
   where ctr_customer_sk = c_customer_sk
 -- order by c_customer_id
