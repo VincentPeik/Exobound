@@ -600,7 +600,9 @@
         ],
         "WEB_SALES": [
             "WS_SHIP_MODE_SK",
-            "WS_EXT_SALES_PRICE"
+            "WS_EXT_SALES_PRICE",
+            "WS_ITEM_SK",
+            "WS_SOLD_DATE_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -764,6 +766,9 @@
         "WEB_SALES": [
             [
                 "*"
+            ],
+            [
+                "WS_SHIP_MODE_SK"
             ]
         ],
         "CATALOG_SALES": [
@@ -892,7 +897,11 @@
     },
     "range_predicate_variables": {
         "WEB_SALES": [
-            "WS_SOLD_DATE_SK"
+            "WS_SOLD_DATE_SK",
+            "WS_ITEM_SK"
+        ],
+        "DATE_DIM": [
+            "D_DATE_SK"
         ]
     },
     "fk_pk_joins_dict": {}

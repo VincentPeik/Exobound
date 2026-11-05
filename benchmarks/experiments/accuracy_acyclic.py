@@ -149,7 +149,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
 
                 if method == "compute_p_norms":
                     for alias_column_pair in sorted(p_norms.keys()):
-                        # new query identifier combining id and for which war the norms are computed,
+                        # new query identifier combining id and for which var the norms are computed,
                         # as there are now multiple sets of p norms being saved per query
                         query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
                         this_query_ids.append(query_identifier)
@@ -285,7 +285,7 @@ def estimation_benchmarks(benchmark, verbose=False, workload_file=None, overwrit
                           overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for)
 
 
-def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
+def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1) -> pd.DataFrame:
     full_sql = f"""WITH OUTPUT_TABLE as ({benchmark_query}), 
                 DEGREE_SEQUENCE AS (SELECT jc, COUNT(*) AS deg 
                 FROM OUTPUT_TABLE
@@ -329,13 +329,14 @@ def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1):
 
 def compute_outputs_true_lp_norms(benchmark: str = "joblight",
                                   overwrite_columns_to_compute_norms_for: list[AliasColPair] | None = None,
-                                  workload_file=None, schema_data: BenchmarkSchema | None = None):
+                                  workload_file=None, schema_data: BenchmarkSchema | None = None,
+                                  test_type="accuracy_acyclic"):
     with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=False)
 
-    result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
+    result_path = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
 
     wrote_once = False
     if workload_file is None:
@@ -385,7 +386,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
 
             query_identifier = f"{query_id}__{alias}__{column}"
             result = compute_true_norms_as_df(con, modified_benchmark_query, query_identifier)
-
+            print("df_res", result)
             if not wrote_once:
                 result.to_csv(result_path, index=False, mode="w", header=True)
                 wrote_once = True
@@ -393,16 +394,17 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
                 result.to_csv(result_path, index=False, mode="a", header=False)
 
     # sorting by QueryID to have consistent ordering with the estimations .csv
+    print(result_path)
     df = pd.read_csv(result_path)
     df.sort_values("QueryID", inplace=True)
     df.to_csv(result_path, index=False)
 
 
-def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False):
+def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic"):
     """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
-    filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/true_lp_norms.csv"
-    filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
+    filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
+    filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
     true_norms_df = pd.read_csv(filepath_true_norms)
     estimated_norms_df = pd.read_csv(filepath_estimated_norms)
 
@@ -412,16 +414,20 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     p_values = list(range(0, 11 + 1))
 
     # TODO integrate better
-    prefix_to_use = "single_gbys"  # "loose_est" for the fast_compute of p_norms and "single_gbys" for the version with single gby condition
-
+    if test_type == "accuracy_acyclic":
+        prefix_to_use = "single_gbys"  # "loose_est" for the fast_compute of p_norms and "single_gbys" for the version with single gby condition
+    else:
+        prefix_to_use = ""
     overestimation_dict = {}
     overestimation_dict_looser_bounds = {}
     row_numbers = range(len(true_norms_dict["QueryID"]))
     for i in row_numbers:
         query_id = true_norms_dict["QueryID"][i]
-        if not np.absolute(
-                estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["l1"][i]) < 0.001 or not np.absolute(
-            estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["loose_est_l1"][i]) < 0.001:
+        if (not np.absolute(
+                estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["l1"][i]) < 0.001
+                # or not np.absolute(
+                # estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["loose_est_l1"][i]) < 0.001
+        ):
             print("on query " + str(i))
             print("lpbound_estimate", estimated_norms_dict["lpbound_Estimate"][i])
             print("l1", estimated_norms_dict["l1"][i])
@@ -432,11 +438,18 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         overestimation_dict_looser_bounds[query_id] = {}
         for p in p_values:
             true_norm = true_norms_dict["l" + str(p)][i]
+            if true_norm == 0:
+                print("true norm 0 for ", query_id)
+                true_norm = 1
             estimated_norm = estimated_norms_dict["l" + str(p)][i]
             overestimation_quotient = estimated_norm / true_norm
             overestimation_dict[query_id][p] = overestimation_quotient
 
-            estimated_norm_looser_bounds = estimated_norms_dict[prefix_to_use + "_l" + str(p)][i]
+            if prefix_to_use != "":
+                key = prefix_to_use + "_l" + str(p)
+            else:
+                key = "l" + str(p)
+            estimated_norm_looser_bounds = estimated_norms_dict[key][i]
             overestimation_quotient_looser_bounds = estimated_norm_looser_bounds / true_norm
             overestimation_dict_looser_bounds[query_id][p] = overestimation_quotient_looser_bounds
 
@@ -473,7 +486,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.figure()
     width = 0.2
     positions_A = [i - width for i in
-                   p_values]  # TODO should still start at 1 though, as to lot splill to the left of y axis
+                   p_values]  # TODO should still start at 1 though, as to not spill to the left of y axis
     positions_B = [i + width for i in p_values]
 
     plt.boxplot([[overestimation_dict[query_id][p] for query_id in overestimation_dict.keys()] for p in p_values],
@@ -491,14 +504,15 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.tight_layout()
     plt.show()
 
-    if len(row_numbers) > 10:
-        # don't plot each column's norms individually if there are too many
-        return
-
     for i in row_numbers:
+        if i > 10:
+            # don't plot each column's norms individually if there are too many
+            #return
+            pass
+
         query_id_name = true_norms_dict["QueryID"][i]
         plt.figure()
-        # plt.title("p_norms for " + query_id_name)
+        plt.title("p_norms for " + str(query_id_name))
 
         plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm")
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
@@ -1066,7 +1080,7 @@ if __name__ == "__main__":
     matplotlib.rcParams.update({'font.size': 18})
 
     # enable once to build benchmarks
-    rebuild_benchmarks = False
+    rebuild_benchmarks = True
     if rebuild_benchmarks:
         build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
@@ -1077,7 +1091,7 @@ if __name__ == "__main__":
     if re_write_subqueries:
         write_subqueries_to_file([1])
 
-    run_tpcds_full_query_estimation = False
+    run_tpcds_full_query_estimation = True
     if run_tpcds_full_query_estimation:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:

@@ -3,9 +3,13 @@ import json
 import pprint
 
 import numpy as np
+import pandas as pd
+import sqlglot
+from _duckdb import NotImplementedException
 from matplotlib import pyplot as plt
-from sqlglot import parse_one
+from sqlglot import parse_one, exp
 from sqlglot.optimizer.qualify import qualify
+from tqdm import tqdm
 
 from benchmarks.experiments import accuracy_acyclic
 import lpbound.acyclic.lpbound as lpbound_solver
@@ -14,7 +18,7 @@ from lpbound.config.benchmark_schema import BenchmarkSchema, load_benchmark_sche
 from lpbound.config.lpbound_config import LpBoundConfig
 from lpbound.config.paths import LpBoundPaths
 from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
-from lpbound.utils.types import AliasColPair
+from lpbound.utils.types import AliasColPair, Stats
 
 explain_nodes_to_skip = ['PROJECTION', 'AGGREGATE', 'ORDER_BY', 'LIMIT',
                          'FILTER']  # TODO could also just skip every node with 1 child node
@@ -176,37 +180,6 @@ def resolve_column_index(cur_node, column_index):
     raise Exception("Did not find a projection to base the column_index-resolution off of")
 
 
-def find_prev_source_CTE_to_column(column_to_resolve, cur_node, schema_data) -> str | None:
-    """finds what the source CTE/table 1 level deeper is called of a column.
-    I.e., what the source was in the previous node.
-     stub_table_0 or stub_table_1 if the previous node was a CTE/join, depending on which side it came from or the base table if the node before was a SEQ_SCAN
-     """
-    if subtree_contains_join(cur_node):
-        while len(cur_node['children']) == 1 and cur_node['name'] in explain_nodes_to_skip:
-            cur_node = cur_node['children'][0]
-        left_child = cur_node['children'][0]
-        right_child = cur_node['children'][1]
-        left_res = find_source_table_name_to_column(column_to_resolve, left_child, schema_data)
-        right_res = find_source_table_name_to_column(column_to_resolve, right_child, schema_data)
-
-        assert (left_res is None) ^ (right_res is None)  # XOR: exactly one result should be None
-        if left_res is not None:
-            # the column comes from the left subtree
-            if subtree_contains_join(left_child):
-                # return the name of the CTE
-                return "stub_table_0"
-            else:
-                # return base table name
-                return left_res
-        else:
-            if subtree_contains_join(right_child):
-                # return the name of the CTE
-                return "stub_table_1"
-            else:
-                # return base table name
-                return right_res
-
-
 def find_source_table_name_to_column(column_to_resolve, cur_node, schema_data) -> str | None:
     """finds the base table a column comes from. TODO: edge case where it could come from multiple columns
     returns: the base table name or None if not found"""
@@ -294,7 +267,11 @@ def exotic_join_estimator(join_type, left_table, right_table, join_condition,
             _, p_norms = lpbound_solver.estimate_p_norms(join_query, config,
                                                          columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                          injected_norms=norms_to_inject)
-            return p_norms
+            # need to convert from the norms themselves being in dict form to list form
+            p_norms_list = {}
+            for key, norms_dict in p_norms.items():
+                p_norms_list[key] = [norms_dict[p] for p in sorted(norms_dict.keys())]
+            return p_norms_list
         case "LEFT":
             return left_outer_join_estimation(**args)
         case "RIGHT":
@@ -330,6 +307,49 @@ def convert_explain_graph_parts_to_query(left_table, right_table, join_condition
         relations_schema = schema_data["relations"]
     ast = qualify(ast, quote_identifiers=False, schema=relations_schema)
     join_query = ast.sql()
+    return join_query
+
+
+def create_exotic_query(left_table, right_table, join_condition,
+                        left_table_predicate_str, right_table_predicate_str,
+                        schema_data: BenchmarkSchema, join_type="SEMI"):
+    """Aggregates the info from the explain graph into a simple exotic SQL query (duckdb dialect) with one non-inner join """
+    predicate_parts = []
+    if left_table_predicate_str:
+        predicate_parts.append(left_table_predicate_str)
+    if right_table_predicate_str:
+        if join_type == "SEMI":
+            # need to include it in the join condition
+            join_condition += " AND " + right_table_predicate_str
+        else:
+            predicate_parts.append(right_table_predicate_str)
+
+    if predicate_parts:
+        predicate_str = "WHERE " + " AND ".join(predicate_parts)
+    else:
+        predicate_str = ""
+
+    # select clause will be used to extract the columsns_to_compute_norms for
+
+    left_join_column = join_condition.upper().split("=")[0]
+    left_join_column = left_join_column.strip()
+    select_clause = left_join_column + " AS jc "
+
+    join_query = f"""
+                    SELECT {select_clause}
+                    FROM {left_table} JOIN {right_table} ON ({join_condition})
+                    {predicate_str}"""
+
+    # qualify everything here, as the lpbound framework expects aliases, etc.
+    ast = parse_one(join_query)
+
+    if schema_data is not None:
+        relations_schema = schema_data["relations"]
+    ast = qualify(ast, quote_identifiers=False, schema=relations_schema)
+    join_query = ast.sql()
+
+    # the sqlglot parser cannot handle "Semi join" as a join type -> qualify with inner join, then add the join type later
+    join_query = join_query.replace("JOIN", f"{join_type} JOIN ")
 
     return join_query
 
@@ -338,7 +358,7 @@ def left_semi_join_estimation(query, left_table_alias, right_table_alias,
                               columns_to_compute_norms_for: list[AliasColPair], config, injected_norms):
     """Left Semi-join: just pass the statistics of the left table through with the prefix trick applied"""
     # fetch statistics applies the prefix trick automatically on joining tables -> need to give a query with a regular join
-    mapping_container = {}  # Only need use that container if we are actually running the solver.
+    mapping_container = {}  # Only need that container if we are actually running the solver.
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
                                                                         mapping_container=mapping_container,
@@ -351,6 +371,9 @@ def left_semi_join_estimation(query, left_table_alias, right_table_alias,
                 # dropping the cond key. Output p_norms (and p_norms to inject) are currently only AliasColPairs.
                 # (TODO this could change if we also output (and then inject) p-norms conditioned on subsets of the columns)
                 output_statistics[(table_key, column_key)] = statistics[(table_key, column_key, cond_key)]
+                # TODO returning p_norms here as a list instead of p-norms as dict as p -> norm. Can maybe unify that a bit?
+                # We want to use them for the inject_norms which use the list version, just as the regular Stats
+                # TODO -> maybe convert the regular estimate_p_norms output to be the list version as well...
 
     return output_statistics
 
@@ -390,9 +413,70 @@ def right_anti_join_estimation(query, left_table_alias, right_table_alias,
                                 injected_norms=injected_norms)
 
 
+def calculate_left_over_norms(statistics_after_prefix_trick: Stats, statistics_before_prefix_trick: Stats):
+    """calculates the norms of the tuples matched wih null values by outer joins. This is based on what is cut by the prefix trick"""
+    output_norms = {}
+    for (table_key, column_key, cond_key), p_norms in statistics_after_prefix_trick.items():
+        output_cur_col_p_norms = []
+        p_norms_before_trick = statistics_before_prefix_trick[(table_key, column_key, cond_key)]
+        p_norms_after_trick = statistics_after_prefix_trick[(table_key, column_key, cond_key)]
+        for p in range(len(p_norms)):
+            if p == 0 or p == 1:
+                output_norm = p_norms_before_trick[p] - p_norms_after_trick[p]
+            elif p < len(p_norms) - 1:
+                # not l_inf norm TODO: ideally get info whether l_inf exists from config?
+                # output_norm ^ p = norm_before_trick ^ p - norm_after_trick ^p
+                # -> take the p-th root on both sides to get output_norm
+                output_norm = ((p_norms_before_trick[p] ** p) - (p_norms_after_trick[p] ** p)) ** (1 / p)
+
+            else:
+                # l_inf -> take the largest p's norm as an overestimate
+                output_norm = output_cur_col_p_norms[len(p_norms) - 2]
+
+            output_cur_col_p_norms.append(output_norm)
+
+        output_norms[(table_key, column_key)] = output_cur_col_p_norms
+
+    return output_norms
+
+
 def left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms):
-    raise NotImplementedError
+    # TODO double check
+    columns_to_compute_norms_for_to_join_pool = {}
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
+                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                        injected_norms=injected_norms,
+                                                                        use_prefix_trick=True)
+
+    statistics_no_prefix_trick, domain_size_statistics_no_prefix_trick, _ = fetch_statistics_for_query(query, config,
+                                                                                                       columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                                                       mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                                                       injected_norms=injected_norms,
+                                                                                                       use_prefix_trick=False)
+
+    _, inner_join_p_norms = lpbound_solver.run_solver(jg, statistics, domain_size_statistics,
+                                                      columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+                                                      )
+
+    left_over_p_norms = calculate_left_over_norms(statistics, statistics_no_prefix_trick)
+
+    output_statistics = {}
+    for table_to_compute_for, column_to_compute in columns_to_compute_norms_for:
+        if table_to_compute_for == right_table_alias:
+            # return the results of the inner norms, as null values don't propagate
+            for table_key, column_key in inner_join_p_norms.keys():
+                if table_key == table_to_compute_for and column_key == column_to_compute.upper():
+                    output_statistics[(table_key, column_key)] = inner_join_p_norms[(table_key, column_key)]
+
+        else:
+            # left table -> need to add the inner norms and the norms of the remaining tuples
+            for table_key, column_key in inner_join_p_norms.keys():
+                if table_key == table_to_compute_for and column_key == column_to_compute.upper():
+                    output_statistics[(table_key, column_key)] = inner_join_p_norms[(table_key, column_key)] + \
+                                                                 left_over_p_norms[(table_key, column_key)]
+    return output_statistics
 
 
 def right_outer_join_estimation(query, left_table_alias, right_table_alias,
@@ -405,6 +489,7 @@ def right_outer_join_estimation(query, left_table_alias, right_table_alias,
 
 def full_outer_join_estimation(query, left_table_alias, right_table_alias,
                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms):
+    # TODO find out which side has the larger l0, then use left (right) outer join if the left (right) side is larger
     raise NotImplementedError
 
 
@@ -449,6 +534,11 @@ sql_storm_semi_query_exists = """SELECT COUNT(*)                AS total_sales,
                                                 and ws_ship_mode_sk = sm_ship_mode_sk)
                                  GROUP BY ws_ship_mode_sk
                                  ORDER BY total_revenue DESC;"""
+sql_storm_semi_query_explicit_semi_kw = """SELECT ws_ship_mode_sk AS jc
+                                           FROM web_sales SEMI
+                                                    JOIN ship_mode
+                                                         ON (ws_ship_mode_sk = sm_ship_mode_sk and sm_type = 'EXPRESS')
+                                        """
 
 tpcds_q16 = """-- TPC-DS Query 16
 select count(distinct cs_order_number) as "order count"
@@ -482,6 +572,45 @@ where d_date between '2002-2-01' and
 --order by count(distinct cs_order_number)
     limit 100;"""
 
+
+def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI") -> list[str]:
+    """finds all such joins that build leaves of the tree. I.e. joins of that type that operate only on base tables.
+    :returns a list of all SQL statements representing those joins"""
+    # skipping projections, aggregates, etc.
+    while len(cur_node['children']) == 1 and cur_node['name'] in explain_nodes_to_skip:
+        cur_node = cur_node['children'][0]
+
+    if cur_node['name'] == 'COMPARISON_JOIN':
+        assert len(cur_node['children']) == 2
+        cur_join_type = cur_node['extra_info']['Join Type']
+        left_child_node = cur_node['children'][0]
+        right_child_node = cur_node['children'][1]
+        left_result = []
+        right_result = []
+        if subtree_contains_join(left_child_node):
+            left_result = extract_special_join_queries_from_explain_tree(left_child_node, schema_data, join_type)
+        if subtree_contains_join(right_child_node):
+            right_result = extract_special_join_queries_from_explain_tree(right_child_node, schema_data, join_type)
+        combined_result = left_result + right_result
+
+        if combined_result != []:
+            return combined_result
+        elif cur_join_type == join_type:
+            left_join_column, right_join_column = extract_join_columns(cur_node)
+            left_table, left_predicate_str = find_base_table_in_duckdb_explain(left_child_node)
+            right_table, right_predicate_str = find_base_table_in_duckdb_explain(right_child_node)
+            join_condition = f"{left_table}.{left_join_column} = {right_table}.{right_join_column}"
+
+            join_sql = create_exotic_query(left_table, right_table, join_condition, left_predicate_str,
+                                           right_predicate_str, schema_data, join_type)
+            join_sql = " ".join(join_sql.split())
+            return [join_sql]
+        else:
+            return []
+
+    return []
+
+
 joblight_q1 = """SELECT *
                  FROM movie_companies AS mc,
                       title AS t,
@@ -492,18 +621,206 @@ joblight_q1 = """SELECT *
                    AND mc.company_type_id = 2;"""
 
 
-def estimate_exotic_query(query_to_run, config, columns_to_compute_norms_for):
+def produce_explain_plan_as_json(query_to_run, config):
+    schema_data = load_benchmark_schema(config)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
 
     con.execute("PRAGMA explain_output = 'optimized_only';")
 
-    print(str(con.execute("explain  " + query_to_run).fetchone()).replace("\\n", "\n"))
+    # print(str(con.execute("explain  " + query_to_run).fetchone()).replace("\\n", "\n"))
     _, json_str = con.execute("explain (format JSON)" + query_to_run).fetchone()
-    con.close()
     json_dict = json.loads(json_str)[0]
+    return json_dict
+
+
+def estimate_exotic_query(query_to_run, config, columns_to_compute_norms_for):
+    json_dict = produce_explain_plan_as_json(query_to_run, config)
 
     return estimate_duckdb_explain_json(json_dict, config, columns_to_compute_norms_for)
+
+
+def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds"):
+    config = LpBoundConfig(
+        benchmark_name=benchmark,
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=False,
+    )
+
+    schema_data = load_benchmark_schema(config)
+    db_manager = DatabaseManager(benchmark_schema=schema_data)
+    con = db_manager.create_or_load_db(read_only=True)
+    con.execute("PRAGMA explain_output = 'optimized_only';")
+
+    schema_data = load_benchmark_schema(config)
+    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+
+    # read the query from the workload file
+    with open(workload_file, "r") as f:
+        queries = f.readlines()
+    for join_type in ["SEMI", "RIGHT SEMI"]:
+        join_type_str = join_type.replace(" ", "_")
+        new_benchmark_name = benchmark + "_" + join_type_str
+        output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}Queries.sql"
+        all_special_join_queries = []
+        for query_to_process in queries:
+            try:
+                json_dict = produce_explain_plan_as_json(query_to_process, config)
+                cur_special_join_queries = extract_special_join_queries_from_explain_tree(json_dict, schema_data,
+                                                                                          join_type)
+            except Exception as e:
+                if len(e.args) > 0 and e.args[0] == "Unexpected duckdb explain json node:":
+                    print(e)
+                    print("unexpected json node", e.args[1])
+                    query = query_to_process.replace(";", "")
+                    _, res = con.execute(f"explain ({query})").fetchone()
+                    print(str(res.replace("\\n", "\n")))
+
+                    continue
+                if isinstance(e, NotImplementedException):
+                    print(e)
+                    print("Unsupported query by duckdb optimizer")
+                    continue
+                if isinstance(e, sqlglot.errors.OptimizeError) and "Unknown column: rowid" in str(e):
+                    print(e)
+                    print("duckdb optimizer converted something into a condition based on rowids?")
+                    continue
+                if isinstance(e, AssertionError):
+                    print(e)
+                    continue
+                else:
+                    print(e)
+                    continue
+                    # raise e
+            all_special_join_queries += cur_special_join_queries
+
+        with open(output_file, "w") as f:
+            print(all_special_join_queries)
+            f.writelines("\n".join(all_special_join_queries))
+
+
+def estimate_benchmark(base_benchmark="sqlstorm_tpc-ds", join_type="SEMI", update_schema=False):
+    benchmark = base_benchmark + "_" + join_type
+    config = LpBoundConfig(
+        benchmark_name=benchmark,
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=False,
+    )
+
+    # lpbound_solver.build_lpbound_statistics(config) # TODO enable/disable periodically?
+
+    schema_path = f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json"
+    with open(schema_path, "r") as f:
+        schema_data: BenchmarkSchema = json.load(f)
+
+    db_manager = DatabaseManager(benchmark_schema=schema_data)
+    con = db_manager.create_or_load_db(read_only=True)
+
+    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    result_path_true_norms = f"{LpBoundPaths.RESULTS_DIR}/exotic_joins/{benchmark}/true_lp_norms.csv"
+    wrote_true_norms_once = False
+    # read the query from the workload file
+    with open(workload_file, "r") as f:
+        queries = f.readlines()
+    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (list(range(0, 11 + 1)))}
+    query_ids = range(1,
+                      len(queries) + 1)  # TODO better to have the actual ids -> one SQLStorm query per file would be better
+    effective_query_names = []  # one for each column of a query we compute norms for...
+    estimates = []
+    for i in tqdm(range(len(query_ids))):
+        query_id = query_ids[i]
+
+        query_sql = queries[query_id - 1]
+
+        if update_schema:
+            accuracy_acyclic.extract_vars_to_update_schema(query_sql, schema_path)  # TODO disable after running once...
+            continue
+
+        # TODO columns_to_compute_norms_for -> maybe just all columns from the select clause
+        #  but then we would need all those columns declared in the schema.
+        #  Ideally find out which columns are actually used further up the tree
+        # columns_to_compute_norms_for = get_all_columns_of_query(query_sql, schema_data)
+        # using the select clause for getting the cols
+        select_column = query_sql.split(" ")[1]  # form is like: "SELECT_col_alias"
+        table, column = select_column.split(".", maxsplit=1)
+        columns_to_compute_norms_for = [(table.upper(), column)]
+
+        print("columns_to_compute_norms_for: ", columns_to_compute_norms_for)
+        print(query_sql)
+        # estimation
+        try:
+            p_norms = estimate_exotic_query(query_sql, config, columns_to_compute_norms_for)
+        except Exception as e:
+            print(e)
+            continue
+
+        for alias_column_pair in sorted(p_norms.keys()):
+            # new query identifier combining id and for which var the norms are computed,
+            # as there are now multiple sets of p norms being saved per query
+            query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
+            effective_query_names.append(query_identifier)
+            estimates.append(p_norms[alias_column_pair][1])
+
+            norms = p_norms[alias_column_pair]
+            for p, norm in norms.items():
+                p_norms_per_p[p].append(norm)
+            # col_to_compute is already in the select clause with "as jc" (inserted in the build_exotic_sql function)
+            true_norms_df = accuracy_acyclic.compute_true_norms_as_df(con, query_sql, query_id=query_identifier)
+            true_norms_dict = true_norms_df.to_dict()
+
+        print("abc", true_norms_dict)
+        if true_norms_dict["l0"][0] == 0:
+            print("norm==0, overwriting with 1s", true_norms_dict)
+            # overwriting all results with 1 # TODO probably could find some more robust way, also currently skews the plots
+            for p in range(0, 11 + 1):
+                true_norms_dict["l" + str(p)] = {0: 1}
+            print(true_norms_dict)
+        true_norms_df = pd.DataFrame(true_norms_dict)
+        if not wrote_true_norms_once:
+            true_norms_df.to_csv(result_path_true_norms, index=False, mode="w", header=True)
+            wrote_true_norms_once = True
+        else:
+            true_norms_df.to_csv(result_path_true_norms, index=False, mode="a", header=False)
+    result_dictionary = {
+        "QueryID": effective_query_names,
+        "lpbound_Estimate": estimates,
+    }
+    for p, norms_list in p_norms_per_p.items():
+        result_dictionary["l" + str(p)] = norms_list
+
+    print(result_dictionary.keys())
+    result = pd.DataFrame(result_dictionary)
+    result.sort_values("QueryID", inplace=True)
+
+    df = pd.read_csv(result_path_true_norms)
+    df.sort_values("QueryID", inplace=True)
+    df.to_csv(result_path_true_norms, index=False)
+
+    estimation_result_path = f"{LpBoundPaths.RESULTS_DIR}/exotic_joins/{benchmark}/"
+    result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
+
+
+def get_all_columns_of_query(query, schema_data):
+    """returns a list of AliasCol pairs, one for each column that is present in the query result. This can be used to fill
+    out columns_to_compute_norms_for"""
+    ast = parse_one(query)
+    ast.find(exp.Select).set("expressions", [exp.Star()])
+    qualify(ast, expand_stars=True, quote_identifiers=False, schema=schema_data["relations"])
+
+    all_alias_exp = ast.find(exp.Select).args["expressions"]
+
+    output_alias_col_pairs = []
+    for alias in all_alias_exp:
+        column_name = alias.this.this.this
+        table_name = alias.this.table
+        table_name = table_name.upper()
+        output_alias_col_pairs.append((table_name, column_name))
+
+    return output_alias_col_pairs
 
 
 if __name__ == "__main__":
@@ -515,13 +832,34 @@ if __name__ == "__main__":
         p_max=10,
         enable_groupby=False,  # TODO later build with both True and False
     )
-    # lpbound_solver.build_lpbound_statistics(config)
+    lpbound_solver.build_lpbound_statistics(config)
     schema_data = load_benchmark_schema(config)
+    benchmark_est = False
+    if benchmark_est:
+        build_special_join_benchmark()
+        benchmark = "sqlstorm_tpc-ds_SEMI"
+        # estimate_benchmark()
+        accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
+                                                            test_type="exotic_joins")
+
+        exit()
 
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
 
-    query_to_run = sql_storm_semi_query_in_extra_join  # tpcds_q16, sql_storm_semi_query_in, sql_storm_semi_query_exists, sql_storm_semi_query_in_extra_join
+    query_to_run = sql_storm_semi_query_in_extra_join  # tpcds_q16, sql_storm_semi_query_in, sql_storm_semi_query_exists, sql_storm_semi_query_in_extra_join, sql_storm_semi_query_explicit_semi_kw
+    # query_to_run = "SELECT COUNT(*) AS _col_0 FROM web_sales AS web_sales SEMI JOIN  ship_mode AS ship_mode ON (web_sales.ws_ship_mode_sk = ship_mode.sm_ship_mode_sk AND ship_mode.sm_type = 'EXPRESS') WHERE 1 = 1"
+
+    use_lpts = False
+    if use_lpts:
+        con.execute("INSTALL lpts FROM community;")
+        con.execute("LOAD lpts;")
+        # lpts needs strings with 2x single quotes?
+        formated_query = sql_storm_semi_query_in_extra_join.replace("'", "''")
+        formated_query = formated_query.replace('"', "''")
+        res = con.execute(f"SELECT ast FROM print_ast_query('{formated_query}')").fetchone()[0].replace("\\n", "\n")
+        print(res)
+        exit()
 
     include_true_norms = True
     if include_true_norms:
@@ -534,18 +872,10 @@ if __name__ == "__main__":
     res = estimate_exotic_query(query_to_run, config, columns_to_compute_norms_for)
 
     estimated_norms = [res[("WEB_SALES", "WS_SHIP_MODE_SK")][p] for p in p_values]
-
-    print(res)
-    print(estimated_norms)
     if include_true_norms:
-        print(df)
         true_norms = [df.to_dict()["l" + str(p)][0] for p in p_values]
 
         overestimation = [estimated_norms[p] / true_norms[p] for p in p_values]
-
-        print(true_norms)
-
-        print(overestimation)
 
     plt.figure()
     width = 0.4
@@ -585,3 +915,10 @@ if __name__ == "__main__":
 # https://duckdb.org/2023/05/26/correlated-subqueries-in-sql
 
 # TODO TODO: update pyproject.toml to include a higher DuckDB version that supports "explain (format JSON)"
+# print(con.execute("""SELECT * FROM duckdb_optimizers();""").fetchall())
+# gives:
+# [('expression_rewriter',), ('filter_pullup',), ('filter_pushdown',), ('empty_result_pullup',), ('cte_filter_pusher',), ('regex_range',), ('in_clause',),
+# ('join_order',), ('deliminator',), ('unnest_rewriter',), ('unused_columns',), ('statistics_propagation',), ('common_subexpressions',), ('common_aggregate',),
+# ('column_lifetime',), ('limit_pushdown',), ('row_group_pruner',), ('top_n',), ('top_n_window_elimination',), ('build_side_probe_side',), ('compressed_materialization',),
+# ('duplicate_groups',), ('reorder_filter',), ('sampling_pushdown',), ('join_filter_pushdown',), ('extension',), ('materialized_cte',), ('sum_rewriter',),
+# ('late_materialization',), ('cte_inlining',), ('common_subplan',), ('join_elimination',), ('window_self_join',)]

@@ -30,6 +30,7 @@ class LpBoundPaths:
         "tpcds": "tpcds",
         "sqlstorm_job": "imdb",
         "sqlstorm_tpc-ds": "tpcds",
+        "sqlstorm_tpc-ds_SEMI": "tpcds",
     }
 
     # Used for duckdb to find the database name
@@ -42,6 +43,7 @@ class LpBoundPaths:
         "sqlstorm_job": "imdb",
         "tpcds": "tpcds",
         "sqlstorm_tpc-ds": "tpcds",
+        "sqlstorm_tpc-ds_SEMI": "tpcds",
     }
 
     GROUPBY_DB_NAME_DICT: dict[str, str] = {
