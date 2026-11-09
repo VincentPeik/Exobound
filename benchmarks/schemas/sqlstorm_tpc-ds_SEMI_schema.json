@@ -919,6 +919,9 @@
         ],
         "WAREHOUSE": [
             "W_WAREHOUSE_NAME"
+        ],
+        "CUSTOMER": [
+            "C_CUSTOMER_SK"
         ]
     },
     "fk_pk_joins_dict": {}

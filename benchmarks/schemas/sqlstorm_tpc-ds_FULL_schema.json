@@ -1,0 +1,921 @@
+{
+    "name": "tpcds",
+    "relations": {
+        "CUSTOMER_ADDRESS": {
+            "CA_ADDRESS_SK": "int",
+            "CA_ADDRESS_ID": "str",
+            "CA_STREET_NUMBER": "str",
+            "CA_STREET_NAME": "str",
+            "CA_STREET_TYPE": "str",
+            "CA_SUITE_NUMBER": "str",
+            "CA_CITY": "str",
+            "CA_COUNTY": "str",
+            "CA_STATE": "str",
+            "CA_ZIP": "str",
+            "CA_COUNTRY": "str",
+            "CA_GMT_OFFSET": "float",
+            "CA_LOCATION_TYPE": "str"
+        },
+        "CUSTOMER_DEMOGRAPHICS": {
+            "CD_DEMO_SK": "int",
+            "CD_GENDER": "str",
+            "CD_MARITAL_STATUS": "str",
+            "CD_EDUCATION_STATUS": "str",
+            "CD_PURCHASE_ESTIMATE": "int",
+            "CD_CREDIT_RATING": "str",
+            "CD_DEP_COUNT": "int",
+            "CD_DEP_EMPLOYED_COUNT": "int",
+            "CD_DEP_COLLEGE_COUNT": "int"
+        },
+        "CALL_CENTER": {
+            "CC_CALL_CENTER_SK": "int",
+            "CC_CALL_CENTER_ID": "str",
+            "CC_REC_START_DATE": "str",
+            "CC_REC_END_DATE": "str",
+            "CC_CLOSED_DATE_SK": "int",
+            "CC_OPEN_DATE_SK": "int",
+            "CC_NAME": "str",
+            "CC_CLASS": "str",
+            "CC_EMPLOYEES": "int",
+            "CC_SQ_FT": "int",
+            "CC_HOURS": "str",
+            "CC_MANAGER": "str",
+            "CC_MKT_ID": "int",
+            "CC_MKT_CLASS": "str",
+            "CC_MKT_DESC": "str",
+            "CC_MARKET_MANAGER": "str",
+            "CC_DIVISION": "int",
+            "CC_DIVISION_NAME": "str",
+            "CC_COMPANY": "int",
+            "CC_COMPANY_NAME": "str",
+            "CC_STREET_NUMBER": "str",
+            "CC_STREET_NAME": "str",
+            "CC_STREET_TYPE": "str",
+            "CC_SUITE_NUMBER": "str",
+            "CC_CITY": "str",
+            "CC_COUNTY": "str",
+            "CC_STATE": "str",
+            "CC_ZIP": "str",
+            "CC_COUNTRY": "str",
+            "CC_GMT_OFFSET": "float",
+            "CC_TAX_PERCENTAGE": "float"
+        },
+        "CUSTOMER": {
+            "C_CUSTOMER_SK": "int",
+            "C_CUSTOMER_ID": "str",
+            "C_CURRENT_CDEMO_SK": "int",
+            "C_CURRENT_HDEMO_SK": "int",
+            "C_CURRENT_ADDR_SK": "int",
+            "C_FIRST_SHIPTO_DATE_SK": "int",
+            "C_FIRST_SALES_DATE_SK": "int",
+            "C_SALUTATION": "str",
+            "C_FIRST_NAME": "str",
+            "C_LAST_NAME": "str",
+            "C_PREFERRED_CUST_FLAG": "str",
+            "C_BIRTH_DAY": "int",
+            "C_BIRTH_MONTH": "int",
+            "C_BIRTH_YEAR": "int",
+            "C_BIRTH_COUNTRY": "str",
+            "C_LOGIN": "str",
+            "C_EMAIL_ADDRESS": "str",
+            "C_LAST_REVIEW_DATE_SK": "int"
+        },
+        "WEB_SITE": {
+            "WEB_SITE_SK": "int",
+            "WEB_SITE_ID": "str",
+            "WEB_REC_START_DATE": "str",
+            "WEB_REC_END_DATE": "str",
+            "WEB_NAME": "str",
+            "WEB_OPEN_DATE_SK": "int",
+            "WEB_CLOSE_DATE_SK": "int",
+            "WEB_CLASS": "str",
+            "WEB_MANAGER": "str",
+            "WEB_MKT_ID": "int",
+            "WEB_MKT_CLASS": "str",
+            "WEB_MKT_DESC": "str",
+            "WEB_MARKET_MANAGER": "str",
+            "WEB_COMPANY_ID": "int",
+            "WEB_COMPANY_NAME": "str",
+            "WEB_STREET_NUMBER": "str",
+            "WEB_STREET_NAME": "str",
+            "WEB_STREET_TYPE": "str",
+            "WEB_SUITE_NUMBER": "str",
+            "WEB_CITY": "str",
+            "WEB_COUNTY": "str",
+            "WEB_STATE": "str",
+            "WEB_ZIP": "str",
+            "WEB_COUNTRY": "str",
+            "WEB_GMT_OFFSET": "float",
+            "WEB_TAX_PERCENTAGE": "float"
+        },
+        "STORE_RETURNS": {
+            "SR_RETURNED_DATE_SK": "int",
+            "SR_RETURN_TIME_SK": "int",
+            "SR_ITEM_SK": "int",
+            "SR_CUSTOMER_SK": "int",
+            "SR_CDEMO_SK": "int",
+            "SR_HDEMO_SK": "int",
+            "SR_ADDR_SK": "int",
+            "SR_STORE_SK": "int",
+            "SR_REASON_SK": "int",
+            "SR_TICKET_NUMBER": "int",
+            "SR_RETURN_QUANTITY": "int",
+            "SR_RETURN_AMT": "float",
+            "SR_RETURN_TAX": "float",
+            "SR_RETURN_AMT_INC_TAX": "float",
+            "SR_FEE": "float",
+            "SR_RETURN_SHIP_COST": "float",
+            "SR_REFUNDED_CASH": "float",
+            "SR_REVERSED_CHARGE": "float",
+            "SR_STORE_CREDIT": "float",
+            "SR_NET_LOSS": "float"
+        },
+        "HOUSEHOLD_DEMOGRAPHICS": {
+            "HD_DEMO_SK": "int",
+            "HD_INCOME_BAND_SK": "int",
+            "HD_BUY_POTENTIAL": "str",
+            "HD_DEP_COUNT": "int",
+            "HD_VEHICLE_COUNT": "int"
+        },
+        "WEB_PAGE": {
+            "WP_WEB_PAGE_SK": "int",
+            "WP_WEB_PAGE_ID": "str",
+            "WP_REC_START_DATE": "str",
+            "WP_REC_END_DATE": "str",
+            "WP_CREATION_DATE_SK": "int",
+            "WP_ACCESS_DATE_SK": "int",
+            "WP_AUTOGEN_FLAG": "str",
+            "WP_CUSTOMER_SK": "int",
+            "WP_URL": "str",
+            "WP_TYPE": "str",
+            "WP_CHAR_COUNT": "int",
+            "WP_LINK_COUNT": "int",
+            "WP_IMAGE_COUNT": "int",
+            "WP_MAX_AD_COUNT": "int"
+        },
+        "PROMOTION": {
+            "P_PROMO_SK": "int",
+            "P_PROMO_ID": "str",
+            "P_START_DATE_SK": "int",
+            "P_END_DATE_SK": "int",
+            "P_ITEM_SK": "int",
+            "P_COST": "float",
+            "P_RESPONSE_TARGET": "int",
+            "P_PROMO_NAME": "str",
+            "P_CHANNEL_DMAIL": "str",
+            "P_CHANNEL_EMAIL": "str",
+            "P_CHANNEL_CATALOG": "str",
+            "P_CHANNEL_TV": "str",
+            "P_CHANNEL_RADIO": "str",
+            "P_CHANNEL_PRESS": "str",
+            "P_CHANNEL_EVENT": "str",
+            "P_CHANNEL_DEMO": "str",
+            "P_CHANNEL_DETAILS": "str",
+            "P_PURPOSE": "str",
+            "P_DISCOUNT_ACTIVE": "str"
+        },
+        "CATALOG_PAGE": {
+            "CP_CATALOG_PAGE_SK": "int",
+            "CP_CATALOG_PAGE_ID": "str",
+            "CP_START_DATE_SK": "int",
+            "CP_END_DATE_SK": "int",
+            "CP_DEPARTMENT": "str",
+            "CP_CATALOG_NUMBER": "int",
+            "CP_CATALOG_PAGE_NUMBER": "int",
+            "CP_DESCRIPTION": "str",
+            "CP_TYPE": "str"
+        },
+        "INVENTORY": {
+            "INV_DATE_SK": "int",
+            "INV_ITEM_SK": "int",
+            "INV_WAREHOUSE_SK": "int",
+            "INV_QUANTITY_ON_HAND": "int"
+        },
+        "CATALOG_RETURNS": {
+            "CR_RETURNED_DATE_SK": "int",
+            "CR_RETURNED_TIME_SK": "int",
+            "CR_ITEM_SK": "int",
+            "CR_REFUNDED_CUSTOMER_SK": "int",
+            "CR_REFUNDED_CDEMO_SK": "int",
+            "CR_REFUNDED_HDEMO_SK": "int",
+            "CR_REFUNDED_ADDR_SK": "int",
+            "CR_RETURNING_CUSTOMER_SK": "int",
+            "CR_RETURNING_CDEMO_SK": "int",
+            "CR_RETURNING_HDEMO_SK": "int",
+            "CR_RETURNING_ADDR_SK": "int",
+            "CR_CALL_CENTER_SK": "int",
+            "CR_CATALOG_PAGE_SK": "int",
+            "CR_SHIP_MODE_SK": "int",
+            "CR_WAREHOUSE_SK": "int",
+            "CR_REASON_SK": "int",
+            "CR_ORDER_NUMBER": "int",
+            "CR_RETURN_QUANTITY": "int",
+            "CR_RETURN_AMOUNT": "float",
+            "CR_RETURN_TAX": "float",
+            "CR_RETURN_AMT_INC_TAX": "float",
+            "CR_FEE": "float",
+            "CR_RETURN_SHIP_COST": "float",
+            "CR_REFUNDED_CASH": "float",
+            "CR_REVERSED_CHARGE": "float",
+            "CR_STORE_CREDIT": "float",
+            "CR_NET_LOSS": "float"
+        },
+        "DATE_DIM": {
+            "D_DATE_SK": "int",
+            "D_DATE_ID": "str",
+            "D_DATE": "str",
+            "D_MONTH_SEQ": "int",
+            "D_WEEK_SEQ": "int",
+            "D_QUARTER_SEQ": "int",
+            "D_YEAR": "int",
+            "D_DOW": "int",
+            "D_MOY": "int",
+            "D_DOM": "int",
+            "D_QOY": "int",
+            "D_FY_YEAR": "int",
+            "D_FY_QUARTER_SEQ": "int",
+            "D_FY_WEEK_SEQ": "int",
+            "D_DAY_NAME": "str",
+            "D_QUARTER_NAME": "str",
+            "D_HOLIDAY": "str",
+            "D_WEEKEND": "str",
+            "D_FOLLOWING_HOLIDAY": "str",
+            "D_FIRST_DOM": "int",
+            "D_LAST_DOM": "int",
+            "D_SAME_DAY_LY": "int",
+            "D_SAME_DAY_LQ": "int",
+            "D_CURRENT_DAY": "str",
+            "D_CURRENT_WEEK": "str",
+            "D_CURRENT_MONTH": "str",
+            "D_CURRENT_QUARTER": "str",
+            "D_CURRENT_YEAR": "str"
+        },
+        "WEB_RETURNS": {
+            "WR_RETURNED_DATE_SK": "int",
+            "WR_RETURNED_TIME_SK": "int",
+            "WR_ITEM_SK": "int",
+            "WR_REFUNDED_CUSTOMER_SK": "int",
+            "WR_REFUNDED_CDEMO_SK": "int",
+            "WR_REFUNDED_HDEMO_SK": "int",
+            "WR_REFUNDED_ADDR_SK": "int",
+            "WR_RETURNING_CUSTOMER_SK": "int",
+            "WR_RETURNING_CDEMO_SK": "int",
+            "WR_RETURNING_HDEMO_SK": "int",
+            "WR_RETURNING_ADDR_SK": "int",
+            "WR_WEB_PAGE_SK": "int",
+            "WR_REASON_SK": "int",
+            "WR_ORDER_NUMBER": "int",
+            "WR_RETURN_QUANTITY": "int",
+            "WR_RETURN_AMT": "float",
+            "WR_RETURN_TAX": "float",
+            "WR_RETURN_AMT_INC_TAX": "float",
+            "WR_FEE": "float",
+            "WR_RETURN_SHIP_COST": "float",
+            "WR_REFUNDED_CASH": "float",
+            "WR_REVERSED_CHARGE": "float",
+            "WR_ACCOUNT_CREDIT": "float",
+            "WR_NET_LOSS": "float"
+        },
+        "WEB_SALES": {
+            "WS_SOLD_DATE_SK": "int",
+            "WS_SOLD_TIME_SK": "int",
+            "WS_SHIP_DATE_SK": "int",
+            "WS_ITEM_SK": "int",
+            "WS_BILL_CUSTOMER_SK": "int",
+            "WS_BILL_CDEMO_SK": "int",
+            "WS_BILL_HDEMO_SK": "int",
+            "WS_BILL_ADDR_SK": "int",
+            "WS_SHIP_CUSTOMER_SK": "int",
+            "WS_SHIP_CDEMO_SK": "int",
+            "WS_SHIP_HDEMO_SK": "int",
+            "WS_SHIP_ADDR_SK": "int",
+            "WS_WEB_PAGE_SK": "int",
+            "WS_WEB_SITE_SK": "int",
+            "WS_SHIP_MODE_SK": "int",
+            "WS_WAREHOUSE_SK": "int",
+            "WS_PROMO_SK": "int",
+            "WS_ORDER_NUMBER": "int",
+            "WS_QUANTITY": "int",
+            "WS_WHOLESALE_COST": "float",
+            "WS_LIST_PRICE": "float",
+            "WS_SALES_PRICE": "float",
+            "WS_EXT_DISCOUNT_AMT": "float",
+            "WS_EXT_SALES_PRICE": "float",
+            "WS_EXT_WHOLESALE_COST": "float",
+            "WS_EXT_LIST_PRICE": "float",
+            "WS_EXT_TAX": "float",
+            "WS_COUPON_AMT": "float",
+            "WS_EXT_SHIP_COST": "float",
+            "WS_NET_PAID": "float",
+            "WS_NET_PAID_INC_TAX": "float",
+            "WS_NET_PAID_INC_SHIP": "float",
+            "WS_NET_PAID_INC_SHIP_TAX": "float",
+            "WS_NET_PROFIT": "float"
+        },
+        "CATALOG_SALES": {
+            "CS_SOLD_DATE_SK": "int",
+            "CS_SOLD_TIME_SK": "int",
+            "CS_SHIP_DATE_SK": "int",
+            "CS_BILL_CUSTOMER_SK": "int",
+            "CS_BILL_CDEMO_SK": "int",
+            "CS_BILL_HDEMO_SK": "int",
+            "CS_BILL_ADDR_SK": "int",
+            "CS_SHIP_CUSTOMER_SK": "int",
+            "CS_SHIP_CDEMO_SK": "int",
+            "CS_SHIP_HDEMO_SK": "int",
+            "CS_SHIP_ADDR_SK": "int",
+            "CS_CALL_CENTER_SK": "int",
+            "CS_CATALOG_PAGE_SK": "int",
+            "CS_SHIP_MODE_SK": "int",
+            "CS_WAREHOUSE_SK": "int",
+            "CS_ITEM_SK": "int",
+            "CS_PROMO_SK": "int",
+            "CS_ORDER_NUMBER": "int",
+            "CS_QUANTITY": "int",
+            "CS_WHOLESALE_COST": "float",
+            "CS_LIST_PRICE": "float",
+            "CS_SALES_PRICE": "float",
+            "CS_EXT_DISCOUNT_AMT": "float",
+            "CS_EXT_SALES_PRICE": "float",
+            "CS_EXT_WHOLESALE_COST": "float",
+            "CS_EXT_LIST_PRICE": "float",
+            "CS_EXT_TAX": "float",
+            "CS_COUPON_AMT": "float",
+            "CS_EXT_SHIP_COST": "float",
+            "CS_NET_PAID": "float",
+            "CS_NET_PAID_INC_TAX": "float",
+            "CS_NET_PAID_INC_SHIP": "float",
+            "CS_NET_PAID_INC_SHIP_TAX": "float",
+            "CS_NET_PROFIT": "float"
+        },
+        "STORE_SALES": {
+            "SS_SOLD_DATE_SK": "int",
+            "SS_SOLD_TIME_SK": "int",
+            "SS_ITEM_SK": "int",
+            "SS_CUSTOMER_SK": "int",
+            "SS_CDEMO_SK": "int",
+            "SS_HDEMO_SK": "int",
+            "SS_ADDR_SK": "int",
+            "SS_STORE_SK": "int",
+            "SS_PROMO_SK": "int",
+            "SS_TICKET_NUMBER": "int",
+            "SS_QUANTITY": "int",
+            "SS_WHOLESALE_COST": "float",
+            "SS_LIST_PRICE": "float",
+            "SS_SALES_PRICE": "float",
+            "SS_EXT_DISCOUNT_AMT": "float",
+            "SS_EXT_SALES_PRICE": "float",
+            "SS_EXT_WHOLESALE_COST": "float",
+            "SS_EXT_LIST_PRICE": "float",
+            "SS_EXT_TAX": "float",
+            "SS_COUPON_AMT": "float",
+            "SS_NET_PAID": "float",
+            "SS_NET_PAID_INC_TAX": "float",
+            "SS_NET_PROFIT": "float"
+        },
+        "WAREHOUSE": {
+            "W_WAREHOUSE_SK": "int",
+            "W_WAREHOUSE_ID": "str",
+            "W_WAREHOUSE_NAME": "str",
+            "W_WAREHOUSE_SQ_FT": "int",
+            "W_STREET_NUMBER": "str",
+            "W_STREET_NAME": "str",
+            "W_STREET_TYPE": "str",
+            "W_SUITE_NUMBER": "str",
+            "W_CITY": "str",
+            "W_COUNTY": "str",
+            "W_STATE": "str",
+            "W_ZIP": "str",
+            "W_COUNTRY": "str",
+            "W_GMT_OFFSET": "float"
+        },
+        "SHIP_MODE": {
+            "SM_SHIP_MODE_SK": "int",
+            "SM_SHIP_MODE_ID": "str",
+            "SM_TYPE": "str",
+            "SM_CODE": "str",
+            "SM_CARRIER": "str",
+            "SM_CONTRACT": "str"
+        },
+        "TIME_DIM": {
+            "T_TIME_SK": "int",
+            "T_TIME_ID": "str",
+            "T_TIME": "int",
+            "T_HOUR": "int",
+            "T_MINUTE": "int",
+            "T_SECOND": "int",
+            "T_AM_PM": "str",
+            "T_SHIFT": "str",
+            "T_SUB_SHIFT": "str",
+            "T_MEAL_TIME": "str"
+        },
+        "REASON": {
+            "R_REASON_SK": "int",
+            "R_REASON_ID": "str",
+            "R_REASON_DESC": "str"
+        },
+        "INCOME_BAND": {
+            "IB_INCOME_BAND_SK": "int",
+            "IB_LOWER_BOUND": "int",
+            "IB_UPPER_BOUND": "int"
+        },
+        "ITEM": {
+            "I_ITEM_SK": "int",
+            "I_ITEM_ID": "str",
+            "I_REC_START_DATE": "str",
+            "I_REC_END_DATE": "str",
+            "I_ITEM_DESC": "str",
+            "I_CURRENT_PRICE": "float",
+            "I_WHOLESALE_COST": "float",
+            "I_BRAND_ID": "int",
+            "I_BRAND": "str",
+            "I_CLASS_ID": "int",
+            "I_CLASS": "str",
+            "I_CATEGORY_ID": "int",
+            "I_CATEGORY": "str",
+            "I_MANUFACT_ID": "int",
+            "I_MANUFACT": "str",
+            "I_SIZE": "str",
+            "I_FORMULATION": "str",
+            "I_COLOR": "str",
+            "I_UNITS": "str",
+            "I_CONTAINER": "str",
+            "I_MANAGER_ID": "int",
+            "I_PRODUCT_NAME": "str"
+        },
+        "STORE": {
+            "S_STORE_SK": "int",
+            "S_STORE_ID": "str",
+            "S_REC_START_DATE": "str",
+            "S_REC_END_DATE": "str",
+            "S_CLOSED_DATE_SK": "int",
+            "S_STORE_NAME": "str",
+            "S_NUMBER_EMPLOYEES": "int",
+            "S_FLOOR_SPACE": "int",
+            "S_HOURS": "str",
+            "S_MANAGER": "str",
+            "S_MARKET_ID": "int",
+            "S_GEOGRAPHY_CLASS": "str",
+            "S_MARKET_DESC": "str",
+            "S_MARKET_MANAGER": "str",
+            "S_DIVISION_ID": "int",
+            "S_DIVISION_NAME": "str",
+            "S_COMPANY_ID": "int",
+            "S_COMPANY_NAME": "str",
+            "S_STREET_NUMBER": "str",
+            "S_STREET_NAME": "str",
+            "S_STREET_TYPE": "str",
+            "S_SUITE_NUMBER": "str",
+            "S_CITY": "str",
+            "S_COUNTY": "str",
+            "S_STATE": "str",
+            "S_ZIP": "str",
+            "S_COUNTRY": "str",
+            "S_GMT_OFFSET": "float",
+            "S_TAX_PRECENTAGE": "float"
+        },
+        "CUSTOMER_TOTAL_RETURN": {
+            "CTR_CUSTOMER_SK": "int",
+            "CTR_STORE_SK": "int"
+        },
+        "STUB_TABLE_0": {
+            "STUB_ATTRIBUTE_0": "int",
+            "STUB_ATTRIBUTE_1": "int",
+            "STUB_ATTRIBUTE_2": "int",
+            "STUB_ATTRIBUTE_3": "int",
+            "STUB_ATTRIBUTE_4": "int",
+            "STUB_ATTRIBUTE_5": "int",
+            "STUB_ATTRIBUTE_6": "int",
+            "STUB_ATTRIBUTE_7": "int",
+            "STUB_ATTRIBUTE_8": "int",
+            "STUB_ATTRIBUTE_9": "int"
+        },
+        "STUB_TABLE_1": {
+            "STUB_ATTRIBUTE_0": "int",
+            "STUB_ATTRIBUTE_1": "int",
+            "STUB_ATTRIBUTE_2": "int",
+            "STUB_ATTRIBUTE_3": "int",
+            "STUB_ATTRIBUTE_4": "int",
+            "STUB_ATTRIBUTE_5": "int",
+            "STUB_ATTRIBUTE_6": "int",
+            "STUB_ATTRIBUTE_7": "int",
+            "STUB_ATTRIBUTE_8": "int",
+            "STUB_ATTRIBUTE_9": "int"
+        }
+    },
+    "join_variables": {
+        "STORE_RETURNS": [
+            "SR_RETURNED_DATE_SK",
+            "SR_CUSTOMER_SK",
+            "SR_STORE_SK",
+            "SR_ITEM_SK",
+            "SR_TICKET_NUMBER"
+        ],
+        "DATE_DIM": [
+            "D_DATE_SK",
+            "D_YEAR",
+            "D_MOY"
+        ],
+        "CUSTOMER_TOTAL_RETURN": [
+            "CTR_CUSTOMER_SK",
+            "CTR_STORE_SK"
+        ],
+        "CUSTOMER": [
+            "C_CUSTOMER_SK",
+            "C_CURRENT_ADDR_SK",
+            "C_LAST_NAME",
+            "C_FIRST_NAME",
+            "C_CUSTOMER_ID",
+            "C_PREFERRED_CUST_FLAG",
+            "C_EMAIL_ADDRESS",
+            "C_BIRTH_COUNTRY",
+            "C_LOGIN"
+        ],
+        "STORE": [
+            "S_STORE_SK",
+            "S_ZIP",
+            "S_STORE_NAME",
+            "S_STATE",
+            "S_COMPANY_NAME"
+        ],
+        "STUB_TABLE_0": [
+            "STUB_ATTRIBUTE_0",
+            "STUB_ATTRIBUTE_1"
+        ],
+        "STUB_TABLE_1": [
+            "STUB_ATTRIBUTE_0",
+            "STUB_ATTRIBUTE_1"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_ADDRESS_SK",
+            "CA_ZIP",
+            "CA_STATE"
+        ],
+        "STORE_SALES": [
+            "SS_ITEM_SK",
+            "SS_CUSTOMER_SK",
+            "SS_STORE_SK",
+            "SS_TICKET_NUMBER",
+            "SS_SOLD_DATE_SK",
+            "SS_HDEMO_SK"
+        ],
+        "ITEM": [
+            "I_ITEM_SK",
+            "I_SIZE",
+            "I_MANAGER_ID",
+            "I_CURRENT_PRICE",
+            "I_COLOR",
+            "I_UNITS",
+            "I_CATEGORY",
+            "I_BRAND"
+        ],
+        "WEB_RETURNS": [
+            "WR_RETURNING_ADDR_SK",
+            "WR_RETURNED_DATE_SK",
+            "WR_RETURNING_CUSTOMER_SK",
+            "WR_ORDER_NUMBER"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_DEMO_SK"
+        ],
+        "INVENTORY": [
+            "INV_DATE_SK",
+            "INV_ITEM_SK",
+            "INV_WAREHOUSE_SK"
+        ],
+        "WAREHOUSE": [
+            "W_WAREHOUSE_SK",
+            "W_WAREHOUSE_NAME"
+        ],
+        "CATALOG_SALES": [
+            "CS_CALL_CENTER_SK",
+            "CS_SOLD_DATE_SK",
+            "CS_ITEM_SK"
+        ],
+        "CALL_CENTER": [
+            "CC_CALL_CENTER_SK",
+            "CC_NAME"
+        ],
+        "SHIP_MODE": [
+            "SM_SHIP_MODE_SK"
+        ],
+        "WEB_SALES": [
+            "WS_SHIP_MODE_SK",
+            "WS_EXT_SALES_PRICE",
+            "WS_ITEM_SK",
+            "WS_SOLD_DATE_SK"
+        ],
+        "CATALOG_RETURNS": [
+            "CR_ORDER_NUMBER"
+        ]
+    },
+    "equality_predicate_variables": {
+        "DATE_DIM": [
+            "D_YEAR",
+            "D_MOY"
+        ],
+        "STORE": [
+            "S_STATE",
+            "s_market_id",
+            "S_MARKET_ID",
+            "S_COUNTY"
+        ],
+        "ITEM": [
+            "I_COLOR"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_STATE"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_BUY_POTENTIAL"
+        ],
+        "SHIP_MODE": [
+            "SM_TYPE"
+        ]
+    },
+    "groupby_variables": {
+        "STORE_RETURNS": [
+            [
+                "SR_CUSTOMER_SK"
+            ],
+            [
+                "SR_STORE_SK"
+            ],
+            [
+                "SR_CUSTOMER_SK",
+                "SR_STORE_SK"
+            ],
+            [
+                "*"
+            ]
+        ],
+        "CUSTOMER_ADDRESS": [
+            [
+                "*"
+            ],
+            [
+                "CA_STATE"
+            ]
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            [
+                "*"
+            ]
+        ],
+        "CALL_CENTER": [
+            [
+                "*"
+            ],
+            [
+                "CC_NAME"
+            ]
+        ],
+        "CUSTOMER": [
+            [
+                "*"
+            ],
+            [
+                "C_FIRST_NAME",
+                "C_LAST_NAME"
+            ],
+            [
+                "C_BIRTH_COUNTRY",
+                "C_CUSTOMER_ID",
+                "C_EMAIL_ADDRESS",
+                "C_FIRST_NAME",
+                "C_LAST_NAME",
+                "C_LOGIN",
+                "C_PREFERRED_CUST_FLAG"
+            ],
+            [
+                "C_BIRTH_COUNTRY",
+                "C_BIRTH_DAY",
+                "C_BIRTH_MONTH",
+                "C_BIRTH_YEAR",
+                "C_CUSTOMER_ID",
+                "C_EMAIL_ADDRESS",
+                "C_FIRST_NAME",
+                "C_LAST_NAME",
+                "C_LAST_REVIEW_DATE_SK",
+                "C_LOGIN",
+                "C_PREFERRED_CUST_FLAG",
+                "C_SALUTATION"
+            ],
+            [
+                "C_CUSTOMER_ID"
+            ]
+        ],
+        "WEB_SITE": [
+            [
+                "*"
+            ]
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            [
+                "*"
+            ]
+        ],
+        "WEB_PAGE": [
+            [
+                "*"
+            ]
+        ],
+        "PROMOTION": [
+            [
+                "*"
+            ]
+        ],
+        "CATALOG_PAGE": [
+            [
+                "*"
+            ]
+        ],
+        "INVENTORY": [
+            [
+                "*"
+            ]
+        ],
+        "CATALOG_RETURNS": [
+            [
+                "*"
+            ]
+        ],
+        "DATE_DIM": [
+            [
+                "*"
+            ],
+            [
+                "D_YEAR",
+                "D_MOY"
+            ],
+            [
+                "D_YEAR"
+            ],
+            [
+                "D_MOY",
+                "D_YEAR"
+            ],
+            [
+                "D_MOY"
+            ]
+        ],
+        "WEB_RETURNS": [
+            [
+                "*"
+            ],
+            [
+                "WR_RETURNING_CUSTOMER_SK"
+            ]
+        ],
+        "WEB_SALES": [
+            [
+                "*"
+            ],
+            [
+                "WS_SHIP_MODE_SK"
+            ]
+        ],
+        "CATALOG_SALES": [
+            [
+                "*"
+            ]
+        ],
+        "STORE_SALES": [
+            [
+                "*"
+            ],
+            [
+                "SS_CUSTOMER_SK",
+                "SS_TICKET_NUMBER"
+            ]
+        ],
+        "WAREHOUSE": [
+            [
+                "*"
+            ],
+            [
+                "W_WAREHOUSE_NAME",
+                "W_WAREHOUSE_SK"
+            ]
+        ],
+        "SHIP_MODE": [
+            [
+                "*"
+            ]
+        ],
+        "TIME_DIM": [
+            [
+                "*"
+            ]
+        ],
+        "REASON": [
+            [
+                "*"
+            ]
+        ],
+        "INCOME_BAND": [
+            [
+                "*"
+            ]
+        ],
+        "ITEM": [
+            [
+                "*"
+            ],
+            [
+                "I_COLOR",
+                "I_CURRENT_PRICE",
+                "I_MANAGER_ID",
+                "I_SIZE",
+                "I_UNITS"
+            ],
+            [
+                "I_CATEGORY",
+                "I_BRAND"
+            ],
+            [
+                "I_BRAND",
+                "I_CATEGORY"
+            ],
+            [
+                "I_ITEM_SK"
+            ]
+        ],
+        "STORE": [
+            [
+                "*"
+            ],
+            [
+                "S_STORE_NAME"
+            ],
+            [
+                "S_STATE",
+                "S_STORE_NAME"
+            ],
+            [
+                "S_STORE_NAME",
+                "S_COMPANY_NAME"
+            ],
+            [
+                "S_COMPANY_NAME",
+                "S_STORE_NAME"
+            ],
+            [
+                "S_STATE",
+                "S_STORE_SK"
+            ],
+            [
+                "S_STATE"
+            ]
+        ],
+        "CUSTOMER_TOTAL_RETURN": [
+            [
+                "*"
+            ],
+            [
+                "CTR_CUSTOMER_SK"
+            ]
+        ],
+        "STUB_TABLE_0": [
+            [
+                "*"
+            ],
+            [
+                "STUB_ATTRIBUTE_0"
+            ],
+            [
+                "STUB_ATTRIBUTE_1"
+            ]
+        ],
+        "STUB_TABLE_1": [
+            [
+                "*"
+            ],
+            [
+                "STUB_ATTRIBUTE_0"
+            ],
+            [
+                "STUB_ATTRIBUTE_1"
+            ]
+        ]
+    },
+    "range_predicate_variables": {
+        "WEB_SALES": [
+            "WS_SOLD_DATE_SK",
+            "WS_ITEM_SK"
+        ],
+        "DATE_DIM": [
+            "D_DATE_SK"
+        ],
+        "CATALOG_RETURNS": [
+            "CR_ORDER_NUMBER"
+        ],
+        "STORE_SALES": [
+            "SS_STORE_SK"
+        ],
+        "WEB_RETURNS": [
+            "WR_ORDER_NUMBER"
+        ]
+    },
+    "fk_pk_joins_dict": {}
+}
