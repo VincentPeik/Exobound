@@ -529,7 +529,8 @@
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN"
+            "C_LOGIN",
+            "C_CURRENT_CDEMO_SK"
         ],
         "STORE": [
             "S_STORE_SK",
@@ -607,6 +608,9 @@
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_DEMO_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -631,6 +635,10 @@
         ],
         "SHIP_MODE": [
             "SM_TYPE"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_MARITAL_STATUS",
+            "CD_GENDER"
         ]
     },
     "groupby_variables": {

@@ -576,7 +576,8 @@
             "WR_ORDER_NUMBER"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
-            "HD_DEMO_SK"
+            "HD_DEMO_SK",
+            "HD_INCOME_BAND_SK"
         ],
         "INVENTORY": [
             "INV_DATE_SK",
@@ -603,11 +604,18 @@
             "WS_SHIP_MODE_SK",
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
-            "WS_SOLD_DATE_SK"
+            "WS_SOLD_DATE_SK",
+            "WS_BILL_CUSTOMER_SK",
+            "WS_SHIP_DATE_SK",
+            "WS_SHIP_CUSTOMER_SK"
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER",
-            "CR_RETURNED_DATE_SK"
+            "CR_RETURNED_DATE_SK",
+            "CR_ITEM_SK"
+        ],
+        "INCOME_BAND": [
+            "IB_INCOME_BAND_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -922,6 +930,15 @@
         ],
         "CUSTOMER": [
             "C_CUSTOMER_SK"
+        ],
+        "STORE_RETURNS": [
+            "SR_RETURN_QUANTITY"
+        ],
+        "INCOME_BAND": [
+            "IB_LOWER_BOUND"
+        ],
+        "ITEM": [
+            "I_CURRENT_PRICE"
         ]
     },
     "fk_pk_joins_dict": {}

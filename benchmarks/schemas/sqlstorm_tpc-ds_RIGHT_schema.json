@@ -603,10 +603,12 @@
             "WS_SHIP_MODE_SK",
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
-            "WS_SOLD_DATE_SK"
+            "WS_SOLD_DATE_SK",
+            "WS_BILL_CUSTOMER_SK"
         ],
         "CATALOG_RETURNS": [
-            "CR_ORDER_NUMBER"
+            "CR_ORDER_NUMBER",
+            "CR_RETURNING_CDEMO_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -915,6 +917,9 @@
         ],
         "WEB_RETURNS": [
             "WR_ORDER_NUMBER"
+        ],
+        "CUSTOMER": [
+            "C_BIRTH_YEAR"
         ]
     },
     "fk_pk_joins_dict": {}

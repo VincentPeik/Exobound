@@ -604,6 +604,9 @@
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
             "WS_SOLD_DATE_SK"
+        ],
+        "CATALOG_RETURNS": [
+            "CR_ITEM_SK"
         ]
     },
     "equality_predicate_variables": {
