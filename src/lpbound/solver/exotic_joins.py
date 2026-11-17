@@ -5,7 +5,7 @@ import traceback
 import numpy as np
 import pandas as pd
 import sqlglot
-from _duckdb import NotImplementedException, BinderException, ParserException
+from _duckdb import NotImplementedException, BinderException, ParserException, InternalException, CatalogException
 from matplotlib import pyplot as plt
 from sqlglot import parse_one, exp
 from sqlglot.optimizer.qualify import qualify
@@ -21,7 +21,7 @@ from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
 from lpbound.utils.types import AliasColPair, Stats
 
 # TODO could also just skip every node with 1 child node
-explain_nodes_to_skip = ['PROJECTION', 'AGGREGATE', 'ORDER_BY', 'LIMIT', 'FILTER']
+explain_nodes_to_skip = ['PROJECTION', 'AGGREGATE', 'ORDER_BY', 'LIMIT', 'FILTER', 'TOP_N']
 
 
 def estimate_duckdb_explain_json(json_dict: dict, config: LpBoundConfig,
@@ -135,9 +135,9 @@ def _extract_join_columns(cur_node) -> tuple[str, str]:
     right_child_node = cur_node['children'][1]
 
     join_condition: str = cur_node['extra_info']['Conditions']
-    assert not isinstance(join_condition, list)
-    assert not " and " in join_condition.lower()  # Not supporting multiple join predicates, rn
-
+    assert (not isinstance(join_condition, list) and
+            not " and " in join_condition.lower()), "Not supporting multiple join predicates, rn"
+    assert "=" in join_condition, "Only supporting equality join predicates"  # TODO also catch >= and <=
     # fixing the join condition. It often contains numbers (column indices) on one side, e.g. "#0", instead of column names.
     # This references the i-th column from that side.Often/always(?) there are projections on those tables, and we can take the i-th column from there.
     join_condition = join_condition.strip()
@@ -179,8 +179,10 @@ def _resolve_column_index(cur_node, column_index):
                 exposed_columns = [exposed_columns]
             return exposed_columns[column_index]
         cur_node = cur_node['children'][0]
-
-    raise Exception("Did not find a projection to base the column_index-resolution off of")
+    if cur_node['name'] == 'SEQ_SCAN':
+        raise Exception("Did not find a projection to base the column_index-resolution off of")
+    else:
+        raise Exception("Unexpected duckdb explain json node:", cur_node['name'])
 
 
 def _find_source_table_name_to_column(column_to_resolve, cur_node, schema_data) -> str | None:
@@ -389,7 +391,7 @@ def left_semi_join_estimation(query, left_table_alias, right_table_alias,
     mapping_container = {}  # Only need that container if we are actually running the solver.
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                        mapping_container=mapping_container,
+                                                                        output_dict_columns_to_compute_norms_for_to_join_pool=mapping_container,
                                                                         injected_norms=injected_norms,
                                                                         use_prefix_trick=True)
     output_statistics = {}
@@ -421,7 +423,7 @@ def anti_join_estimation(query, left_table_alias, right_table_alias,
     mapping_container = {}
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                        mapping_container=mapping_container,
+                                                                        output_dict_columns_to_compute_norms_for_to_join_pool=mapping_container,
                                                                         injected_norms=injected_norms,
                                                                         use_prefix_trick=False)
     output_statistics = {}
@@ -446,13 +448,13 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
     columns_to_compute_norms_for_to_join_pool = {}
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                        output_dict_columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
                                                                         injected_norms=injected_norms,
                                                                         use_prefix_trick=True)
 
     statistics_no_prefix_trick, domain_size_statistics_no_prefix_trick, _ = fetch_statistics_for_query(query, config,
                                                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                                                       mapping_container={},
+                                                                                                       output_dict_columns_to_compute_norms_for_to_join_pool={},
                                                                                                        injected_norms=injected_norms,
                                                                                                        use_prefix_trick=False)
 
@@ -496,7 +498,8 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms,
                                left_join_column, right_join_column):
     fetch_res = fetch_statistics_for_query(query, config, columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                           mapping_container={}, injected_norms=injected_norms, use_prefix_trick=False)
+                                           output_dict_columns_to_compute_norms_for_to_join_pool={},
+                                           injected_norms=injected_norms, use_prefix_trick=False)
     statistics_no_prefix_trick, domain_size_statistics_no_prefix_trick, _ = fetch_res
     # find out which join side has the larger l0. Full outer worst case is equivalent to a left (right) outer join when
     # the left (right) side has more degrees.
@@ -677,7 +680,7 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
                 right_result = []
         combined_result = left_result + right_result
 
-        if combined_result != []:
+        if combined_result:
             return combined_result
         elif cur_join_type == join_type:
             left_join_column, right_join_column = _extract_join_columns(cur_node)
@@ -705,13 +708,24 @@ joblight_q1 = """SELECT *
                    AND mc.company_type_id = 2;"""
 
 
+def print_explain_tree(query, con):
+    con.execute("PRAGMA explain_output = 'optimized_only';")
+    con.execute("SET disabled_optimizers = 'join_filter_pushdown,statistics_propagation';")
+    # join_filter_pushdown would create some additional range predicates based on propagating a join partners min, max values
+    # similar for statistics_propagation. It converts internal statistics from DuckDB on the tables to filter predicates in the plan which then end up in the reconstructed SQL
+
+    query = query.replace(";", "")
+    plan_type, plan = con.execute("explain  " + query).fetchone()
+    print(str(plan).replace("\\n", "\n"))
+
+
 def produce_explain_plan_as_json(query_to_run, config):
     schema_data = load_benchmark_schema(config)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
 
     con.execute("PRAGMA explain_output = 'optimized_only';")
-
+    con.execute("SET disabled_optimizers = 'join_filter_pushdown,statistics_propagation';")
     # print(str(con.execute("explain  " + query_to_run).fetchone()).replace("\\n", "\n"))
     _, json_str = con.execute("explain (format JSON) " + query_to_run).fetchone()
     json_dict = json.loads(json_str)[0]
@@ -724,7 +738,7 @@ def estimate_exotic_query(query_to_run: str, config: LpBoundConfig, columns_to_c
     return estimate_duckdb_explain_json(json_dict, config, columns_to_compute_norms_for)
 
 
-def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None):
+def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None, use_jsonl=False):
     if join_types_to_handle is None:
         join_types_to_handle = ["SEMI", "RIGHT_SEMI"]
     config = LpBoundConfig(
@@ -738,56 +752,107 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
     schema_data = load_benchmark_schema(config)
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
-    con.execute("PRAGMA explain_output = 'optimized_only';")
 
     schema_data = load_benchmark_schema(config)
-    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    if use_jsonl:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}_queries_ids.jsonl"
+    else:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
 
     number_skipped_queries = 0
     # read the query from the workload file
     with open(workload_file, "r") as f:
-        queries = f.readlines()
+        if use_jsonl:
+            json_objects = [json.loads(json_str) for json_str in f.readlines()]
+            ids_queries = [(json_obj["id"], json_obj["query"]) for json_obj in json_objects]
+        else:
+            ids_queries = list(enumerate(f.readlines()))
+
     for join_type in join_types_to_handle:
         new_benchmark_name = benchmark + "_" + join_type
-        output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}Queries.sql"
+        if use_jsonl:
+            output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}_queries_ids.jsonl"
+        else:
+            output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}Queries.sql"
         all_special_join_queries = []
-        for query_to_process in queries:
+        for query_id, query_to_process in ids_queries:
             try:
                 json_dict = produce_explain_plan_as_json(query_to_process, config)
                 cur_special_join_queries = extract_special_join_queries_from_explain_tree(json_dict, schema_data,
                                                                                           join_type)
+                if use_jsonl:
+                    cur_special_join_queries = [(query_id, query) for query in cur_special_join_queries]
+                if cur_special_join_queries:
+                    print_explain_tree(query_to_process, con)
+                    print(query_to_process)
+                    print("On query: ", query_id)
+                    print("____")
+                all_special_join_queries += cur_special_join_queries
+
             except Exception as e:
                 number_skipped_queries += 1
+                print("Exception on query: ", query_id)
                 print(type(e), e)
                 if len(e.args) > 0 and e.args[0] == "Unexpected duckdb explain json node:":
                     print("unexpected json node", e.args[1])
-                    query = query_to_process.replace(";", "")
-                    _, res = con.execute(f"explain ({query})").fetchone()
-                    print(str(res.replace("\\n", "\n")))
-                if isinstance(e, NotImplementedException):
+                    print_explain_tree(query_to_process, con)
+                elif isinstance(e, NotImplementedException) or isinstance(e, InternalException):
                     print("Unsupported query by duckdb optimizer")
-                if isinstance(e, sqlglot.errors.OptimizeError) and "Unknown column: rowid" in str(e):
+                elif isinstance(e, sqlglot.errors.OptimizeError) and "Unknown column: rowid" in str(e):
                     print("duckdb optimizer converted something into a condition based on rowids?")
-                if isinstance(e, AssertionError):
+                elif isinstance(e, AssertionError):
                     traceback.print_exc()
                     print("Assertion error")
+                # elif isinstance(e, BinderException):
+                # print("Likely problem with SQLStorm query")
+                # if "Referenced table " in str(e) and " not found!" in str(e):
+                #    print("table not appearing in FROM clause")
+                # elif "must appear in the GROUP BY clause or must be part of an aggregate function" in str(e):
+                #     print("used column not appearing in GROUP BY clause")
+                elif isinstance(e, CatalogException) and "Scalar Function with name" in str(
+                        e) and " does not exist!" in str(e):
+                    print("function not supported by duckdb")
+                elif isinstance(e, sqlglot.errors.ParseError):
+                    print("Cannot be parsed by SQLGlot")
                 else:
-                    pass
-                    # raise e
+                    # pass
+                    query = query_to_process.replace(";", "")
+                    print(query)
+                    try:
+                        con.execute(query)
+
+                        print_explain_tree(query, con)
+                    except Exception:
+                        print("DuckDB can't handle the query, either the query has errors or uses unsupported parts",
+                              query)
+                    else:
+                        # The problem is not with the query itself/DuckDB's part
+                        raise e
                 # skip this query and continue
                 continue
-            all_special_join_queries += cur_special_join_queries
 
         print(f"skipped {number_skipped_queries} queries that caused exceptions")
 
         # removing duplicate queries
-        all_special_join_queries = list(set(all_special_join_queries))
-        assert all_special_join_queries, "no queries produced...?"
+        output = list(set(all_special_join_queries))
+        if use_jsonl:
+            output = []
+            unique_queries = set()
+            for query_id, query_sql in all_special_join_queries:
+                if query_sql in unique_queries:
+                    continue
+                else:
+                    unique_queries.add(query_sql)
+                data_dict = {"id": query_id, "query": query_sql}
+                json_str = json.dumps(data_dict)
+                output.append(json_str)
+
+        assert output, "no queries produced...?"
         with open(output_file, "w") as f:
-            f.writelines("\n".join(all_special_join_queries))
+            f.writelines("\n".join(output))
 
 
-def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False):
+def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, use_jsonl=False):
     config = LpBoundConfig(
         benchmark_name=benchmark,
         num_mcvs=5000,
@@ -806,21 +871,29 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False):
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
 
-    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    if use_jsonl:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}_queries_ids.jsonl"
+    else:
+        workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
     result_path_true_norms = f"{LpBoundPaths.RESULTS_DIR}/exotic_joins/{benchmark}/true_lp_norms.csv"
     wrote_true_norms_once = False
     # read the queries from the workload file
     with open(workload_file, "r") as f:
-        queries = f.readlines()
+        all_lines = f.readlines()
+
     p_norms_per_p: dict[int, list[float]] = {p: [] for p in (list(range(0, 11 + 1)))}
-    query_ids = range(1,
-                      len(queries) + 1)  # TODO better to have the actual ids -> one SQLStorm query per file would be better
     effective_query_names = []  # one for each column of a query we compute norms for...
     estimates = []
-    for i in tqdm(range(len(query_ids))):
-        query_id = query_ids[i]
-
-        query_sql = queries[query_id - 1]
+    cur_query_id = 0
+    for cur_line in tqdm(all_lines):
+        if use_jsonl:
+            json_dict = json.loads(cur_line)
+            query_id = int(json_dict["id"])
+            query_sql = json_dict["query"]
+        else:
+            query_id = cur_query_id
+            cur_query_id += 1
+            query_sql = cur_line
 
         if update_schema:
             accuracy_acyclic.extract_vars_to_update_schema(query_sql, schema_path)  # TODO disable after running once...
@@ -831,8 +904,19 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False):
         #  Ideally find out which columns are actually used further up the tree
         # columns_to_compute_norms_for = get_all_columns_of_query(query_sql, schema_data)
         # using the select clause for getting the cols
-        select_column = query_sql.split(" ")[1]  # select clause should look like: "SELECT table.col alias"
-        table, column = select_column.split(".", maxsplit=1)
+        select_column = query_sql.split(" ")[
+            1]  # select clause should look like: "SELECT table.col alias" # TODO fix case where it doesn't... Like when there is a subquery...
+        if not "." in select_column:
+            print(select_column)
+            ast = parse_one(query_sql)
+            ast = qualify(ast, schema=schema_data['relations'], quote_identifiers=False)
+            select_node = ast.find(exp.Select)
+            print(repr(select_node))
+            one_column_alias = select_node.expressions[0]
+            table = one_column_alias.this.table
+            column = one_column_alias.this.this  # TODO double check. # TODO Count(*). Also TODO: TOP_N nodes in duckdb_explain plans
+        else:
+            table, column = select_column.split(".", maxsplit=1)
         columns_to_compute_norms_for = [(table.upper(), column)]
 
         # estimation while catching exceptions caused by unsupported queries
@@ -850,8 +934,10 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False):
                 print("cont.")
                 continue
             if len(e.args) > 0: print(e.args[0])
+            if isinstance(e, AssertionError):
+                traceback.print_exc()
 
-            #raise e
+            # raise e
             continue
 
         for alias_column_pair in sorted(p_norms.keys()):
@@ -921,7 +1007,35 @@ def get_all_columns_of_query(query, schema_data):
     return output_alias_col_pairs
 
 
+query_semi_15_exact = "SELECT COUNT(*) FROM web_sales AS web_sales, customer AS customer WHERE web_sales.ws_bill_customer_sk = customer.c_customer_sk AND (customer.c_customer_sk >= 2)"
+query_8674_exact = "WITH CustomerSales AS ( SELECT c.c_customer_sk, COUNT(ws.ws_order_number) AS total_orders, SUM(ws.ws_net_paid) AS total_spent, cd.cd_gender, hd.hd_income_band_sk FROM customer c JOIN web_sales ws ON c.c_customer_sk = ws.ws_ship_customer_sk JOIN customer_demographics cd ON c.c_current_cdemo_sk = cd.cd_demo_sk JOIN household_demographics hd ON cd.cd_demo_sk = hd.hd_demo_sk WHERE ws.ws_sold_date_sk BETWEEN (SELECT MIN(d_date_sk) FROM date_dim WHERE d_year = 2022) AND (SELECT MAX(d_date_sk) FROM date_dim WHERE d_year = 2022) GROUP BY c.c_customer_sk, cd.cd_gender, hd.hd_income_band_sk ), SalesSummary AS ( SELECT cd_gender, hd_income_band_sk, COUNT(c_customer_sk) AS num_customers, AVG(total_orders) AS avg_orders_per_customer, AVG(total_spent) AS avg_spent_per_customer FROM CustomerSales GROUP BY cd_gender, hd_income_band_sk ) SELECT s.cd_gender, s.hd_income_band_sk, s.num_customers, s.avg_orders_per_customer, s.avg_spent_per_customer, d.d_year, d.d_month_seq FROM SalesSummary s JOIN date_dim d ON d.d_date_sk = (SELECT MAX(ws_sold_date_sk) FROM web_sales WHERE ws_ship_customer_sk IN (SELECT c_customer_sk FROM customer)) ORDER BY s.cd_gender, s.hd_income_band_sk;"
+sql_duck_db_adds_rndm_inequalities = "WITH CustomerStats AS ( SELECT c.c_customer_sk, c.c_first_name, c.c_last_name, cd.cd_gender, cd.cd_marital_status, COALESCE(NULLIF(cd.cd_credit_rating, ''), 'No Rating') AS credit_rating, ca.ca_city, ca.ca_state, COUNT(DISTINCT ws.ws_order_number) AS total_orders, SUM(ws.ws_net_paid) AS total_spent, AVG(ws.ws_net_paid) AS avg_spent, DENSE_RANK() OVER (PARTITION BY ca.ca_state ORDER BY SUM(ws.ws_net_paid) DESC) AS state_rank FROM customer AS c LEFT JOIN customer_demographics AS cd ON c.c_current_cdemo_sk = cd.cd_demo_sk LEFT JOIN customer_address AS ca ON c.c_current_addr_sk = ca.ca_address_sk LEFT JOIN web_sales AS ws ON c.c_customer_sk = ws.ws_bill_customer_sk GROUP BY c.c_customer_sk, c.c_first_name, c.c_last_name, cd.cd_gender, cd.cd_marital_status, credit_rating, ca.ca_city, ca.ca_state ), TopSpendingCustomers AS ( SELECT cs.c_customer_sk, cs.c_first_name, cs.c_last_name, cs.total_orders, cs.total_spent, ROW_NUMBER() OVER (ORDER BY cs.total_spent DESC) AS spend_rank FROM CustomerStats AS cs WHERE cs.total_orders > 5 AND cs.total_spent > 1000 ), ProductSales AS ( SELECT i.i_item_sk, i.i_item_id, SUM(ws.ws_quantity) AS total_quantity_sold, SUM(ws.ws_net_paid) AS total_sales FROM item AS i JOIN web_sales AS ws ON i.i_item_sk = ws.ws_item_sk GROUP BY i.i_item_sk, i.i_item_id ) SELECT tsc.c_first_name, tsc.c_last_name, tsc.total_orders, tsc.total_spent, ps.i_item_id, ps.total_quantity_sold, ps.total_sales, CASE WHEN ps.total_sales > 5000 THEN 'High Volume' WHEN ps.total_sales BETWEEN 1000 AND 5000 THEN 'Medium Volume' ELSE 'Low Volume' END AS sales_volume_category FROM TopSpendingCustomers AS tsc JOIN ProductSales AS ps ON tsc.c_customer_sk IN ( SELECT ws.ws_bill_customer_sk FROM web_sales AS ws WHERE ws.ws_sold_date_sk IN ( SELECT d.d_date_sk FROM date_dim AS d WHERE d.d_year = 2023 AND d.d_month_seq = 6 ) ) ORDER BY tsc.total_spent DESC, ps.total_sales DESC;"
+
+
+def manually_test_query(query):
+    """some tests/inspections why a query is getting estimated exactly"""
+    config = LpBoundConfig(
+        benchmark_name="sqlstorm_tpc-ds",
+        num_mcvs=5000,
+        num_buckets=128,
+        p_max=10,
+        enable_groupby=False,
+    )
+    columns_to_compute_norms_for = [("WEB_SALES", "ws_bill_customer_sk")]  # ("WEB_SALES", "ws_bill_customer_sk")
+    statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
+                                                                        columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                        output_dict_columns_to_compute_norms_for_to_join_pool={},
+                                                                        injected_norms=None,
+                                                                        use_prefix_trick=True)
+    pprint.pprint(statistics)
+    card_est = lpbound_solver.estimate(query, config)
+    print(card_est)
+
+
 if __name__ == "__main__":
+
+    # manually_test_query(query_semi_15_exact)
+    # exit()
     config = LpBoundConfig(
         benchmark_name="sqlstorm_tpc-ds",
         # benchmark_name="joblight",
@@ -934,24 +1048,29 @@ if __name__ == "__main__":
 
     # TODO test base SQLStorm-TPC-DS benchmark
     benchmark_est = True
+    use_jsonl = True
     if benchmark_est:
         join_types = ["SEMI",
                       # "RIGHT_SEMI", # no queries that I / dudckdb can estimate rn (all get skipped)
-                      # "ANTI", "RIGHT_ANTI", # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess get thrown out or smth?
+                      # "ANTI", "RIGHT_ANTI", # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
                       "LEFT",
                       "RIGHT", "FULL"
                       ]
-        # build_special_join_benchmark(join_types_to_handle=join_types)
+        build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=use_jsonl)
+        # exit()
         for join_type in join_types:
-            benchmark = "sqlstorm_tpc-ds_" + join_type
-            estimate_benchmark(benchmark, update_schema=False)
+            benchmark = "sqlstorm_tpc-ds" + "_" + join_type
+            estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl)
             accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
-                                                                test_type="exotic_joins")
+                                                                test_type="exotic_joins", stop_plotting_early=False)
 
         exit()
 
     db_manager = DatabaseManager(benchmark_schema=schema_data)
     con = db_manager.create_or_load_db(read_only=True)
+
+    print_explain_tree(query_8674_exact, con)
+    exit()
 
     query_to_run = sql_storm_semi_query_in_extra_join  # tpcds_q16, sql_storm_semi_query_in, sql_storm_semi_query_exists, sql_storm_semi_query_in_extra_join, sql_storm_semi_query_explicit_semi_kw, sql_storm_left_query
     # query_to_run = "SELECT COUNT(*) AS _col_0 FROM web_sales AS web_sales SEMI JOIN  ship_mode AS ship_mode ON (web_sales.ws_ship_mode_sk = ship_mode.sm_ship_mode_sk AND ship_mode.sm_type = 'EXPRESS') WHERE 1 = 1"

@@ -83,7 +83,7 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query, config,
                                                                         injected_norms=norms_to_inject,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                        mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                        output_dict_columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
                                                                         condition_on_single_gby_columns=condition_on_single_gby_columns)
 
@@ -173,7 +173,7 @@ def _estimate_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str 
         statistics, domain_size_statistics, jg = fetch_statistics_for_query(subquery, config,
                                                                             injected_norms=norms_to_inject,
                                                                             columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                            mapping_container=columns_to_compute_norms_for_to_join_pool,
+                                                                            output_dict_columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
                                                                             include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
                                                                             condition_on_single_gby_columns=condition_on_single_gby_columns)
 

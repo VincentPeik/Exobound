@@ -17,7 +17,7 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                                injected_norms: dict[tuple[str, str], list[float]] | None = None,
                                columns_to_compute_norms_for: list[AliasColPair] | None = None,
-                               mapping_container: dict[AliasColPair, int] | None | None = None,
+                               output_dict_columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
                                include_stats_conditioned_on_gby: bool = False,
                                condition_on_single_gby_columns: bool = False,
                                use_prefix_trick=True) -> tuple[
@@ -51,14 +51,19 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             column = pair[1].upper()
             var_to_compute_norms_for = (alias, column)
             new_fake_pool_id = max(jg.join_pool_map.values()) + 1
-            jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
+            if var_to_compute_norms_for in jg.join_pool_map:
+                # already a join column -> could be nice, but could also cause problems if we reuse it?
+                pass
+            jg.join_pool_map[
+                var_to_compute_norms_for] = new_fake_pool_id  # TODO this overwrites the old map if var_to_comp is already a join column
             jg.join_pool_alias_map[alias].append(new_fake_pool_id)
             jg.vertices[alias].join_columns.add(column)
 
-            mapping_container[pair] = new_fake_pool_id
+            assert output_dict_columns_to_compute_norms_for_to_join_pool is not None
+            output_dict_columns_to_compute_norms_for_to_join_pool[pair] = new_fake_pool_id
 
     # Use the standalone fetch_statistics function
-    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, use_prefix_trick)
+    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, use_prefix_trick=use_prefix_trick)
 
     if include_stats_conditioned_on_gby and not injected_norms:
         # TODO if injected norms are present -> stub tables -> don't need/have these added statistics? TODO Though if there are other joined tables for those it still makes sense
@@ -105,7 +110,7 @@ def fetch_statistics_for_query_conditioned_on_gby(join_graph: JoinGraph, config:
                                                   injected_norms: dict[tuple[str, str], list[float]] | None = None,
                                                   condition_on_single_gby_columns: bool = False) -> \
         dict[tuple[str, str, str], list[float]]:
-    pass
+    pass #TODO check what I wanted to do with this function/delete it
 
 
 def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
