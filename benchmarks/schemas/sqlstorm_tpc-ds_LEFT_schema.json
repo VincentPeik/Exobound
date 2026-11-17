@@ -509,7 +509,8 @@
             "SR_CUSTOMER_SK",
             "SR_STORE_SK",
             "SR_ITEM_SK",
-            "SR_TICKET_NUMBER"
+            "SR_TICKET_NUMBER",
+            "SR_REASON_SK"
         ],
         "DATE_DIM": [
             "D_DATE_SK",
@@ -559,7 +560,8 @@
             "SS_STORE_SK",
             "SS_TICKET_NUMBER",
             "SS_SOLD_DATE_SK",
-            "SS_HDEMO_SK"
+            "SS_HDEMO_SK",
+            "SS_PROMO_SK"
         ],
         "ITEM": [
             "I_ITEM_SK",
@@ -595,7 +597,8 @@
             "CS_CALL_CENTER_SK",
             "CS_SOLD_DATE_SK",
             "CS_ITEM_SK",
-            "CS_ORDER_NUMBER"
+            "CS_ORDER_NUMBER",
+            "CS_BILL_CDEMO_SK"
         ],
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
@@ -613,11 +616,14 @@
             "WS_BILL_ADDR_SK",
             "WS_WAREHOUSE_SK",
             "WS_WEB_SITE_SK",
-            "WS_WEB_PAGE_SK"
+            "WS_WEB_PAGE_SK",
+            "WS_PROMO_SK",
+            "WS_SHIP_CUSTOMER_SK"
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER",
-            "CR_ITEM_SK"
+            "CR_ITEM_SK",
+            "CR_RETURNING_CUSTOMER_SK"
         ],
         "CUSTOMER_DEMOGRAPHICS": [
             "CD_DEMO_SK"
@@ -626,13 +632,18 @@
             "IB_INCOME_BAND_SK"
         ],
         "PROMOTION": [
-            "P_ITEM_SK"
+            "P_ITEM_SK",
+            "P_PROMO_SK"
         ],
         "WEB_SITE": [
             "WEB_SITE_SK"
         ],
         "WEB_PAGE": [
-            "WP_WEB_PAGE_SK"
+            "WP_WEB_PAGE_SK",
+            "WP_CUSTOMER_SK"
+        ],
+        "REASON": [
+            "R_REASON_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -660,7 +671,15 @@
             "SM_TYPE"
         ],
         "CUSTOMER_DEMOGRAPHICS": [
-            "CD_MARITAL_STATUS"
+            "CD_MARITAL_STATUS",
+            "CD_GENDER"
+        ],
+        "CUSTOMER": [
+            "C_PREFERRED_CUST_FLAG",
+            "C_BIRTH_MONTH"
+        ],
+        "PROMOTION": [
+            "P_DISCOUNT_ACTIVE"
         ]
     },
     "groupby_variables": {
@@ -933,7 +952,8 @@
         "WEB_SALES": [
             "WS_SOLD_DATE_SK",
             "WS_ITEM_SK",
-            "WS_NET_PROFIT"
+            "WS_NET_PROFIT",
+            "WS_SALES_PRICE"
         ],
         "DATE_DIM": [
             "D_DATE_SK"
@@ -942,16 +962,21 @@
             "CR_ORDER_NUMBER"
         ],
         "STORE_SALES": [
-            "SS_STORE_SK"
+            "SS_STORE_SK",
+            "SS_SOLD_DATE_SK",
+            "SS_SALES_PRICE"
         ],
         "WEB_RETURNS": [
-            "WR_ORDER_NUMBER"
+            "WR_ORDER_NUMBER",
+            "WR_RETURN_AMT",
+            "WR_RETURN_QUANTITY"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_DEMO_SK"
         ],
         "CUSTOMER_DEMOGRAPHICS": [
-            "CD_DEMO_SK"
+            "CD_DEMO_SK",
+            "CD_PURCHASE_ESTIMATE"
         ],
         "CUSTOMER": [
             "C_BIRTH_YEAR",

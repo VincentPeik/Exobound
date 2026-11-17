@@ -607,7 +607,8 @@
             "WS_SOLD_DATE_SK",
             "WS_BILL_CUSTOMER_SK",
             "WS_SHIP_DATE_SK",
-            "WS_SHIP_CUSTOMER_SK"
+            "WS_SHIP_CUSTOMER_SK",
+            "WS_ORDER_NUMBER"
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER",
@@ -621,7 +622,11 @@
     "equality_predicate_variables": {
         "DATE_DIM": [
             "D_YEAR",
-            "D_MOY"
+            "D_MOY",
+            "D_MONTH_SEQ",
+            "D_HOLIDAY",
+            "D_DOW",
+            "D_WEEKEND"
         ],
         "STORE": [
             "S_STATE",
@@ -630,16 +635,21 @@
             "S_COUNTY"
         ],
         "ITEM": [
-            "I_COLOR"
+            "I_COLOR",
+            "I_BRAND"
         ],
         "CUSTOMER_ADDRESS": [
-            "CA_STATE"
+            "CA_STATE",
+            "CA_CITY"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_BUY_POTENTIAL"
         ],
         "SHIP_MODE": [
             "SM_TYPE"
+        ],
+        "CUSTOMER": [
+            "C_BIRTH_COUNTRY"
         ]
     },
     "groupby_variables": {
@@ -911,19 +921,31 @@
     "range_predicate_variables": {
         "WEB_SALES": [
             "WS_SOLD_DATE_SK",
-            "WS_ITEM_SK"
+            "WS_ITEM_SK",
+            "WS_SHIP_CUSTOMER_SK",
+            "WS_SHIP_DATE_SK",
+            "WS_BILL_CUSTOMER_SK",
+            "WS_EXT_SALES_PRICE"
         ],
         "DATE_DIM": [
-            "D_DATE_SK"
+            "D_DATE_SK",
+            "D_MONTH_SEQ",
+            "D_DOW",
+            "D_MOY",
+            "D_YEAR",
+            "D_WEEK_SEQ"
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER"
         ],
         "STORE_SALES": [
-            "SS_STORE_SK"
+            "SS_STORE_SK",
+            "SS_SOLD_DATE_SK"
         ],
         "WEB_RETURNS": [
-            "WR_ORDER_NUMBER"
+            "WR_ORDER_NUMBER",
+            "WR_RETURNED_DATE_SK",
+            "WR_RETURN_QUANTITY"
         ],
         "WAREHOUSE": [
             "W_WAREHOUSE_NAME"
@@ -932,13 +954,19 @@
             "C_CUSTOMER_SK"
         ],
         "STORE_RETURNS": [
-            "SR_RETURN_QUANTITY"
+            "SR_RETURN_QUANTITY",
+            "SR_CUSTOMER_SK",
+            "SR_RETURNED_DATE_SK"
         ],
         "INCOME_BAND": [
-            "IB_LOWER_BOUND"
+            "IB_LOWER_BOUND",
+            "IB_UPPER_BOUND"
         ],
         "ITEM": [
             "I_CURRENT_PRICE"
+        ],
+        "CATALOG_SALES": [
+            "CS_SOLD_DATE_SK"
         ]
     },
     "fk_pk_joins_dict": {}

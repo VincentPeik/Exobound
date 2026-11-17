@@ -529,14 +529,17 @@
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN"
+            "C_LOGIN",
+            "C_CURRENT_CDEMO_SK",
+            "C_CURRENT_HDEMO_SK"
         ],
         "STORE": [
             "S_STORE_SK",
             "S_ZIP",
             "S_STORE_NAME",
             "S_STATE",
-            "S_COMPANY_NAME"
+            "S_COMPANY_NAME",
+            "S_MARKET_ID"
         ],
         "STUB_TABLE_0": [
             "STUB_ATTRIBUTE_0",
@@ -557,7 +560,8 @@
             "SS_STORE_SK",
             "SS_TICKET_NUMBER",
             "SS_SOLD_DATE_SK",
-            "SS_HDEMO_SK"
+            "SS_HDEMO_SK",
+            "SS_PROMO_SK"
         ],
         "ITEM": [
             "I_ITEM_SK",
@@ -573,7 +577,8 @@
             "WR_RETURNING_ADDR_SK",
             "WR_RETURNED_DATE_SK",
             "WR_RETURNING_CUSTOMER_SK",
-            "WR_ORDER_NUMBER"
+            "WR_ORDER_NUMBER",
+            "WR_ITEM_SK"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_DEMO_SK"
@@ -590,7 +595,13 @@
         "CATALOG_SALES": [
             "CS_CALL_CENTER_SK",
             "CS_SOLD_DATE_SK",
-            "CS_ITEM_SK"
+            "CS_ITEM_SK",
+            "CS_SHIP_ADDR_SK",
+            "CS_BILL_CUSTOMER_SK",
+            "CS_PROMO_SK",
+            "CS_SHIP_CUSTOMER_SK",
+            "CS_ORDER_NUMBER",
+            "CS_BILL_CDEMO_SK"
         ],
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
@@ -604,11 +615,25 @@
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
             "WS_SOLD_DATE_SK",
-            "WS_BILL_CUSTOMER_SK"
+            "WS_BILL_CUSTOMER_SK",
+            "WS_SHIP_CUSTOMER_SK",
+            "WS_SHIP_ADDR_SK",
+            "WS_PROMO_SK",
+            "WS_WAREHOUSE_SK",
+            "WS_BILL_CDEMO_SK",
+            "WS_SHIP_CDEMO_SK"
         ],
         "CATALOG_RETURNS": [
             "CR_ORDER_NUMBER",
-            "CR_RETURNING_CDEMO_SK"
+            "CR_RETURNING_CDEMO_SK",
+            "CR_RETURNING_CUSTOMER_SK",
+            "CR_ITEM_SK"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_DEMO_SK"
+        ],
+        "PROMOTION": [
+            "P_PROMO_SK"
         ]
     },
     "equality_predicate_variables": {
@@ -623,16 +648,32 @@
             "S_COUNTY"
         ],
         "ITEM": [
-            "I_COLOR"
+            "I_COLOR",
+            "I_CATEGORY",
+            "I_BRAND"
         ],
         "CUSTOMER_ADDRESS": [
-            "CA_STATE"
+            "CA_STATE",
+            "CA_COUNTRY"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_BUY_POTENTIAL"
         ],
         "SHIP_MODE": [
             "SM_TYPE"
+        ],
+        "CUSTOMER": [
+            "C_PREFERRED_CUST_FLAG"
+        ],
+        "LENGTH(CUSTOMER_ADDRESS": [
+            "CA_STATE)"
+        ],
+        "WAREHOUSE": [
+            "W_CITY",
+            "W_STATE"
+        ],
+        "CASE WHEN ((LENGTH(CUSTOMER": [
+            "C_EMAIL_ADDRESS) > 40)) THEN ('LONG') ELSE 'SHORT' END"
         ]
     },
     "groupby_variables": {
@@ -904,7 +945,9 @@
     "range_predicate_variables": {
         "WEB_SALES": [
             "WS_SOLD_DATE_SK",
-            "WS_ITEM_SK"
+            "WS_ITEM_SK",
+            "WS_SALES_PRICE",
+            "WS_NET_PROFIT"
         ],
         "DATE_DIM": [
             "D_DATE_SK"
@@ -913,13 +956,42 @@
             "CR_ORDER_NUMBER"
         ],
         "STORE_SALES": [
-            "SS_STORE_SK"
+            "SS_STORE_SK",
+            "SS_SOLD_DATE_SK"
         ],
         "WEB_RETURNS": [
             "WR_ORDER_NUMBER"
         ],
         "CUSTOMER": [
-            "C_BIRTH_YEAR"
+            "C_BIRTH_YEAR",
+            "C_BIRTH_MONTH",
+            "C_BIRTH_DAY"
+        ],
+        "ITEM": [
+            "I_CURRENT_PRICE"
+        ],
+        "LENGTH(CUSTOMER_ADDRESS": [
+            "CA_CITY)"
+        ],
+        "PROMOTION": [
+            "P_START_DATE_SK",
+            "P_END_DATE_SK"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_CITY",
+            "CA_ZIP"
+        ],
+        "STORE_RETURNS": [
+            "SR_RETURN_QUANTITY"
+        ],
+        "LENGTH(TRIM(UPPER(COALESCE(CUSTOMER": [
+            "C_EMAIL_ADDRESS, ''))))"
+        ],
+        "CATALOG_SALES": [
+            "CS_SOLD_DATE_SK"
+        ],
+        "LENGTH(CUSTOMER": [
+            "C_EMAIL_ADDRESS)"
         ]
     },
     "fk_pk_joins_dict": {}

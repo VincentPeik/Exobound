@@ -573,7 +573,8 @@
             "WR_RETURNING_ADDR_SK",
             "WR_RETURNED_DATE_SK",
             "WR_RETURNING_CUSTOMER_SK",
-            "WR_ORDER_NUMBER"
+            "WR_ORDER_NUMBER",
+            "WR_ITEM_SK"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_DEMO_SK"
@@ -590,7 +591,9 @@
         "CATALOG_SALES": [
             "CS_CALL_CENTER_SK",
             "CS_SOLD_DATE_SK",
-            "CS_ITEM_SK"
+            "CS_ITEM_SK",
+            "CS_ORDER_NUMBER",
+            "CS_BILL_CUSTOMER_SK"
         ],
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
@@ -603,10 +606,14 @@
             "WS_SHIP_MODE_SK",
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
-            "WS_SOLD_DATE_SK"
+            "WS_SOLD_DATE_SK",
+            "WS_ORDER_NUMBER",
+            "WS_BILL_CUSTOMER_SK",
+            "WS_SHIP_CUSTOMER_SK"
         ],
         "CATALOG_RETURNS": [
-            "CR_ORDER_NUMBER"
+            "CR_ORDER_NUMBER",
+            "CR_RETURNING_CUSTOMER_SK"
         ]
     },
     "equality_predicate_variables": {
