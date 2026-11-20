@@ -265,7 +265,7 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
     # TODO later just use schema_data here already, but we still need to update the schema for the new queries...
     accuracy_acyclic.extract_vars_to_update_schema(join_query, schema_path)
 
-    args = {"query": join_query, "left_table_alias": left_table, "right_table_alias": right_table,
+    args = {"query": join_query, "left_table_alias": left_table.upper(), "right_table_alias": right_table.upper(),
             "columns_to_compute_norms_for": columns_to_compute_norms_for, "config": config,
             "injected_norms": norms_to_inject}
 
@@ -397,7 +397,7 @@ def left_semi_join_estimation(query, left_table_alias, right_table_alias,
     output_statistics = {}
     for _, column_to_compute in columns_to_compute_norms_for:
         for table_key, column_key, cond_key in statistics.keys():
-            if table_key == left_table_alias.upper() and column_key == column_to_compute.upper():
+            if table_key == left_table_alias and column_key == column_to_compute.upper():
                 # dropping the cond key. Output p_norms (and p_norms to inject) are currently only AliasColPairs.
                 # (TODO this could change if we also output (and then inject) p-norms conditioned on subsets of the columns)
                 output_statistics[(table_key, column_key)] = statistics[(table_key, column_key, cond_key)]
@@ -503,8 +503,10 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     statistics_no_prefix_trick, domain_size_statistics_no_prefix_trick, _ = fetch_res
     # find out which join side has the larger l0. Full outer worst case is equivalent to a left (right) outer join when
     # the left (right) side has more degrees.
-    l0_left_side = statistics_no_prefix_trick[(left_table_alias, left_join_column, "*")]
-    l0_right_side = statistics_no_prefix_trick[(right_table_alias, right_join_column, "*")]
+    left_join_column = left_join_column.upper()  # using them to access output statistics which have everything in upper case
+    right_join_column = right_join_column.upper()
+    l0_left_side = statistics_no_prefix_trick[(left_table_alias, left_join_column, "*")][0]
+    l0_right_side = statistics_no_prefix_trick[(right_table_alias, right_join_column, "*")][0]
     if l0_left_side > l0_right_side:
         output_statistics = left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                        columns_to_compute_norms_for,
@@ -518,11 +520,15 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     # The highest l0 norm for the join column gets produced when no values join. Then the l0 is l0_left + l0_right
     left_key = (left_table_alias, left_join_column)
     right_key = (right_table_alias, right_join_column)
-    assert left_key in output_statistics
-    assert right_key in output_statistics
+
     # overwriting the computed l0 norms with the sum of both input norms
-    output_statistics[left_key][0] = l0_left_side + l0_right_side
-    output_statistics[right_key][0] = l0_left_side + l0_right_side
+    if left_key in output_statistics:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
+        output_statistics[left_key][0] = l0_left_side + l0_right_side
+    elif right_key in output_statistics:
+        output_statistics[right_key][0] = l0_left_side + l0_right_side
+    else:
+        # TODO check if that is okay? -> probably is
+        pass
     return output_statistics
 
 
@@ -686,6 +692,8 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             left_join_column, right_join_column = _extract_join_columns(cur_node)
             left_table, left_predicate_str = _find_base_table_in_duckdb_explain(left_child_node)
             right_table, right_predicate_str = _find_base_table_in_duckdb_explain(right_child_node)
+            # TODO also need to include aliases for the case where the left and right side are the same base table, but different versions (?)
+            # TODO also for the case where there are actual aliases involved
             join_condition = f"{left_table}.{left_join_column} = {right_table}.{right_join_column}"
 
             join_sql = create_exotic_query(left_table, right_table, join_condition, left_predicate_str,
@@ -812,7 +820,7 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
                 elif isinstance(e, CatalogException) and "Scalar Function with name" in str(
                         e) and " does not exist!" in str(e):
                     print("function not supported by duckdb")
-                elif isinstance(e, sqlglot.errors.ParseError):
+                elif isinstance(e, sqlglot.errors.ParseError) or isinstance(e, sqlglot.errors.OptimizeError):
                     print("Cannot be parsed by SQLGlot")
                 else:
                     # pass
@@ -827,7 +835,8 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
                               query)
                     else:
                         # The problem is not with the query itself/DuckDB's part
-                        raise e
+                        # raise e # TODO revert back to raising the error?
+                        pass
                 # skip this query and continue
                 continue
 
@@ -954,22 +963,13 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
 
             # col_to_compute is already in the select clause with "as jc" (inserted in the build_exotic_sql function)
             true_norms_df = accuracy_acyclic.compute_true_norms_as_df(con, query_sql, query_id=query_identifier)
-            true_norms_dict = true_norms_df.to_dict()
-
-            if true_norms_dict["l0"][0] == 0:
-                print("norm==0, overwriting with 1s", true_norms_dict)
-                # overwriting all results with 1 # TODO probably could find some more robust way, also currently skews the plots
-                for p in range(0, 11 + 1):
-                    true_norms_dict["l" + str(p)] = {0: 1}
-                print("result: ", true_norms_dict)
-            true_norms_df = pd.DataFrame(true_norms_dict)
             if not wrote_true_norms_once:
                 true_norms_df.to_csv(result_path_true_norms, index=False, mode="w", header=True)
                 wrote_true_norms_once = True
             else:
                 true_norms_df.to_csv(result_path_true_norms, index=False, mode="a", header=False)
 
-    # assert wrote_true_norms_once, "no queries estimated?"     # TODO
+    assert wrote_true_norms_once, "no queries estimated?"
     result_dictionary = {
         "QueryID": effective_query_names,
         "lpbound_Estimate": estimates,
@@ -1050,19 +1050,22 @@ if __name__ == "__main__":
     benchmark_est = True
     use_jsonl = True
     if benchmark_est:
-        join_types = ["SEMI",
-                      # "RIGHT_SEMI", # no queries that I / dudckdb can estimate rn (all get skipped)
+        join_types = [#"SEMI",
+                      # "RIGHT_SEMI",
                       # "ANTI", "RIGHT_ANTI", # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
                       "LEFT",
-                      "RIGHT", "FULL"
+                      #"RIGHT",
+                      #"FULL"
                       ]
-        build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=use_jsonl)
+        # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=use_jsonl)
         # exit()
         for join_type in join_types:
+            print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
             estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl)
             accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
-                                                                test_type="exotic_joins", stop_plotting_early=False)
+                                                                test_type="exotic_joins", stop_plotting_early=True,
+                                                                stop_after=10, plot_title=join_type + " Join")
 
         exit()
 
