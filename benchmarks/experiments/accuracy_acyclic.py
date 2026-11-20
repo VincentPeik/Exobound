@@ -73,7 +73,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     method_to_p_norms_per_p = {}
 
     # the dictionary goes p -> list of p-norms with that specific p
-    p_norms_per_p: dict[int | str, list[float]] = {p: [] for p in (list(range(0, 11 + 1)))}
+    p_norms_per_p: dict[int, list[float]] = {p: [] for p in (list(range(0, 11 + 1)))}
 
     this_query_ids: list[str] = []
 
@@ -400,7 +400,8 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
     df.to_csv(result_path, index=False)
 
 
-def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic"):
+def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic",
+                                       stop_plotting_early=True, stop_after=10, plot_title=None):
     """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
@@ -421,8 +422,17 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     overestimation_dict = {}
     overestimation_dict_looser_bounds = {}
     row_numbers = range(len(true_norms_dict["QueryID"]))
+    count_skipped_rows = 0
+    query_ids_equal_true_est = set()
     for i in row_numbers:
         query_id = true_norms_dict["QueryID"][i]
+
+        true_l0 = true_norms_dict["l0"][i]
+        if true_l0 == 0:
+            print("true cardinality is 0 for ", query_id, "skipping this query")
+            count_skipped_rows += 1
+            continue
+
         if (not np.absolute(
                 estimated_norms_dict["lpbound_Estimate"][i] - estimated_norms_dict["l1"][i]) < 0.001
                 # or not np.absolute(
@@ -438,10 +448,8 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         overestimation_dict_looser_bounds[query_id] = {}
         for p in p_values:
             true_norm = true_norms_dict["l" + str(p)][i]
-            if true_norm == 0:
-                print("true norm 0 for ", query_id)
-                true_norm = 1
             estimated_norm = estimated_norms_dict["l" + str(p)][i]
+
             overestimation_quotient = estimated_norm / true_norm
             overestimation_dict[query_id][p] = overestimation_quotient
 
@@ -456,7 +464,12 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             diff = estimated_norm_looser_bounds - estimated_norm
 
             check_for_underestimation = True  # TODO some temporary thing as well
-            if overestimation_quotient < 1 - 0.001 and check_for_underestimation:
+            if 1 - 0.01 <= overestimation_quotient <= 1 + 0.01 and query_id not in query_ids_equal_true_est and p in [0,
+                                                                                                                      1]:
+                # if the l0 or l1 norm is equal, probably all other norms will also be equal TODO: l0 could match but other could differ?
+                print("true end estimated norms match for query", query_id)
+                query_ids_equal_true_est.add(query_id)
+            elif overestimation_quotient < 1 - 0.001 and check_for_underestimation:
 
                 print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
                 print("true:  ", true_norm)
@@ -467,6 +480,9 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
                 if p == 1:
                     print(query_id, "<-------")
                     # assert False
+
+    print(f"Skipped {count_skipped_rows} queries, because their true cardinality was 0")
+    print(f"{len(query_ids_equal_true_est)} queries with true=estimated cardinality: {query_ids_equal_true_est}")
 
     plt.figure()
     for query_id in overestimation_dict.keys():
@@ -501,14 +517,17 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.yscale('log')
     plt.ylabel("overestimation quotient (log-scale)")
     plt.legend()
+    if plot_title:
+        count_plotted_queries = max(row_numbers) - count_skipped_rows
+        plot_title  += f" ({count_plotted_queries} Queries)"
+        plt.title(plot_title)
     plt.tight_layout()
     plt.show()
 
     for i in row_numbers:
-        if i > 10:
+        if stop_plotting_early and i >= stop_after:
             # don't plot each column's norms individually if there are too many
-            #return
-            pass
+            return
 
         query_id_name = true_norms_dict["QueryID"][i]
         plt.figure()

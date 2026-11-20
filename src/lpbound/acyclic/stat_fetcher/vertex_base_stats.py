@@ -67,7 +67,7 @@ def fetch_base_norms(
                 if use_prefix_trick:
                     prefix_value = join_graph.join_pool_domain_size[pool_id]
                 else:
-                    # use the base table's domain size for the prefix trick, i.e. nothing gets cut -> no trick used
+                    # use the base table's domain size for the prefix trick, i.e. nothing gets cut == no trick used
                     sql = join_pool_statistics.produce_domain_size_sql(v, join_column, join_graph.is_groupby)
                     domain_size_base_table = execute_fetchone_sql(con, sql)
                     assert domain_size_base_table is not None and len(domain_size_base_table) > 0
