@@ -52,10 +52,12 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             var_to_compute_norms_for = (alias, column)
             new_fake_pool_id = max(jg.join_pool_map.values()) + 1
             if var_to_compute_norms_for in jg.join_pool_map:
-                # already a join column -> could be nice, but could also cause problems if we reuse it?
-                pass
-            jg.join_pool_map[
-                var_to_compute_norms_for] = new_fake_pool_id  # TODO this overwrites the old map if var_to_comp is already a join column
+                # already a join column -> reuse it
+                cur_pool_id = jg.join_pool_map[var_to_compute_norms_for]
+                assert output_dict_columns_to_compute_norms_for_to_join_pool is not None
+                output_dict_columns_to_compute_norms_for_to_join_pool[pair] = cur_pool_id
+                continue
+            jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
             jg.join_pool_alias_map[alias].append(new_fake_pool_id)
             jg.vertices[alias].join_columns.add(column)
 
