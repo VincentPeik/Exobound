@@ -67,11 +67,15 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     if compute_p_norms and select_node.args["expressions"] != [exp.Star()]:
         # TODO currently can't handle select * here...
         columns_to_compute_norms_for = []
-        print(repr(select_node))
-        # TODO already got Select * here
+        # TODO already got Select * here -> TODO might need to clean up/double check some more
         for alias_node in select_node.args["expressions"]:
-            og_table_name = alias_node.this.table
-            og_attribute_name = alias_node.this.this.this
+            if isinstance(alias_node, exp.Alias):
+                column_node = alias_node.this
+            else:
+                assert isinstance(alias_node, exp.Column)
+                column_node = alias_node
+            og_table_name = column_node.table
+            og_attribute_name = column_node.this.this
             mapping_key = (og_table_name.upper(), og_attribute_name)
             columns_to_compute_norms_for.append(mapping_key)
         columns_to_compute_norms_for_to_join_pool = {}
@@ -148,8 +152,14 @@ def _estimate_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str 
         # finding group by variables and then removing aliases from select clause # TODO check how this works with select col1, col2, ... ? -> regular select should always be select *. How does that work?
         columns_to_compute_norms_for = []
         for alias_node in select_node.args["expressions"]:
-            og_table_name = alias_node.this.table
-            og_attribute_name = alias_node.this.this.this
+            if isinstance(alias_node, exp.Alias):
+                column_node = alias_node.this
+            else:
+                assert isinstance(alias_node, exp.Column)
+                column_node = alias_node
+
+            og_table_name = column_node.table
+            og_attribute_name = column_node.this.this
             mapping_key = (og_table_name.upper(), og_attribute_name)
             columns_to_compute_norms_for.append(mapping_key)
 

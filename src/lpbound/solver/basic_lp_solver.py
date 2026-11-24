@@ -36,7 +36,7 @@ def run_base_lp_solver(
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
-    join_pool_domain_size = None # TODO delete after testing
+
     # add constraints
     lp_variables, objective_entropy, entropy_variables_combinations = create_and_get_lp_variables(
         solver,
@@ -171,7 +171,7 @@ def run_base_lp_solver(
                             table, column = col_to_compute_for
                             key = (table, column.upper())
                             cur_pool_id = join_pool_map[key]
-                            min_l0 = join_pool_domain_size[cur_pool_id]
+                            min_l0 = join_pool_domain_size[cur_pool_id] # TODO take min with l1 as well
                             p_norms[col_to_compute_for][
                                 p] = min_l0  # TODO: double check if exponent-ing here would be needed
                             continue  # TODO check that it is fine that we are kind of skipping the regular solving and processing part
@@ -225,7 +225,8 @@ def run_base_lp_solver(
                             key = (table, column.upper())
                             cur_pool_id = join_pool_map[key]
                             min_l0 = join_pool_domain_size[cur_pool_id]
-                            norm_estimate = min_l0
+                            p_norms[col_to_compute_for][p] = min_l0
+                            continue
                         else:
                             norm_estimate = lp_variables[target_var].solution_value()
                     elif p == 11:  # l_inf norm
