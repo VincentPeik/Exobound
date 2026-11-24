@@ -145,7 +145,7 @@ def _estimate_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str 
         select_node = ast_subquery.find(exp.Select)
 
         # TODO columns_to_compute_norms_for is currently more of a list of the group_by variables
-        # finding group by variables and then removing aliases from select clause
+        # finding group by variables and then removing aliases from select clause # TODO check how this works with select col1, col2, ... ? -> regular select should always be select *. How does that work?
         columns_to_compute_norms_for = []
         for alias_node in select_node.args["expressions"]:
             og_table_name = alias_node.this.table

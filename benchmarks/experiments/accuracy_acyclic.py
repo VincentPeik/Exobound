@@ -519,7 +519,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.legend()
     if plot_title:
         count_plotted_queries = max(row_numbers) - count_skipped_rows
-        plot_title  += f" ({count_plotted_queries} Queries)"
+        plot_title += f" ({count_plotted_queries} Queries)"
         plt.title(plot_title)
     plt.tight_layout()
     plt.show()
@@ -1099,7 +1099,7 @@ if __name__ == "__main__":
     matplotlib.rcParams.update({'font.size': 18})
 
     # enable once to build benchmarks
-    rebuild_benchmarks = True
+    rebuild_benchmarks = False
     if rebuild_benchmarks:
         build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)

@@ -22,13 +22,13 @@ def add_basic_shannon_monotonicity_inequalities(
             ]:
                 # one element has to be contained in the other
                 if set(short_element) <= set(long_element):
-                    constraint, contraint_id = (
+                    constraint, constraint_id = (
                         lp_variables[entropy(long_element)] >= lp_variables[entropy(short_element)],
                         f"Monotonicity Ineq. {counter}: H({long_element}) >= H({short_element})",
                     )
                     if verbose:
                         print(f"Monotonicity Ineq. {counter}: H({long_element}) >= H({short_element})")
-                    solver.Add(constraint, contraint_id)
+                    solver.Add(constraint, constraint_id)
                     counter += 1
 
 
@@ -64,21 +64,21 @@ def add_basic_shannon_submodularity_inequalities(
 
         if len(U_intersection_V) == 0:
             # h(U) + h(V) >= h(U v V)
-            constraint, contraint_id = (
+            constraint, constraint_id = (
                 lp_variables[entropy(U)] + lp_variables[entropy(V)] >= lp_variables[entropy(U_union_V)],
                 f"Submodularity Ineq. {counter}: H({U}) + H({V}) >= H({U_union_V})",
             )
             if verbose:
                 print(f"Submodularity Ineq. {counter}: H({U}) + H({V}) >= H({U_union_V})")
-            solver.Add(constraint, contraint_id)
+            solver.Add(constraint, constraint_id)
         else:
             # h(U) + h(V) >= h(U v V) + h(U ^ V)
-            constraint, contraint_id = (
+            constraint, constraint_id = (
                 lp_variables[entropy(U)] + lp_variables[entropy(V)]
                 >= lp_variables[entropy(U_union_V)] + lp_variables[entropy(U_intersection_V)],
                 f"Submodularity Ineq. {counter}: H({U}) + H({V}) >= H({U_union_V}) + H({U_intersection_V})",
             )
             if verbose:
                 print(f"Submodularity Ineq. {counter}: H({U}) + H({V}) >= H({U_union_V}) + H({U_intersection_V})")
-            solver.Add(constraint, contraint_id)
+            solver.Add(constraint, constraint_id)
         counter += 1

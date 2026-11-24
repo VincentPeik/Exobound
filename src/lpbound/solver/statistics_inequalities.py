@@ -50,7 +50,7 @@ def add_statistics_inequalities(
                 continue
 
             if p == len(norms) - 1:  # linf norm
-                constraint, contraint_id = (
+                constraint, constraint_id = (
                     lp_variables[conditioned_on_var_entropy] - lp_variables[join_variable_entropy] <= np.log2(
                         float(norm)),
                     f"Statistics Ineq. {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm}) | inf | {alias}.{join_column} | cond. on {groupby_column}",
@@ -59,9 +59,9 @@ def add_statistics_inequalities(
                     print(
                         f"Statistics Ineq. {counter}: h({conditioned_on_var_entropy}) - h({join_variable_entropy}) <= log2({norm}) cond. on {groupby_column}"
                     )
-                solver.Add(constraint, contraint_id)
+                solver.Add(constraint, constraint_id)
             else:  # l1, l2, ...
-                constraint, contraint_id = (
+                constraint, constraint_id = (
                     p * lp_variables[conditioned_on_var_entropy] - (p - 1) * lp_variables[join_variable_entropy]
                     <= p * np.log2(float(norm)),
                     f"Statistics Ineq. {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm}) | {p} | {alias}.{join_column} | cond. on {groupby_column}",
@@ -70,7 +70,7 @@ def add_statistics_inequalities(
                     print(
                         f"Statistics Ineq. {counter}: {p} * h({conditioned_on_var_entropy}) - {p - 1} * h({join_variable_entropy}) <= {p} * log2({norm}) cond. on {groupby_column}"
                     )
-                solver.Add(constraint, contraint_id)
+                solver.Add(constraint, constraint_id)
 
             counter += 1
 
@@ -99,20 +99,21 @@ def add_domain_size_inequalities(
                     all_gby_pools.append(str(pool_id))
                     if groupby_col in conditioned_columns_list:
                         matching_gby_pools.append(str(pool_id))
+
         if matching_gby_pools:
             groupby_vars_entropy = entropy(matching_gby_pools)
         else:
             # mostly handling the "*" introduced by norms injections
             groupby_vars_entropy = entropy([f"0{table_alias}"] + all_gby_pools)
 
-        constraint, contraint_id = (
+        constraint, constraint_id = (
             lp_variables[groupby_vars_entropy] <= np.log2(float(domain_size)),
             f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size}) | inf | {table_alias}.*",
         )
         if verbose:
             print(f"Domain Size Ineq. {counter}: h({groupby_vars_entropy}) <= log2({domain_size})")
 
-        solver.Add(constraint, contraint_id)
+        solver.Add(constraint, constraint_id)
         counter += 1
 
 

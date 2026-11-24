@@ -64,34 +64,34 @@ def create_additivity_lp_variables(
         # add the local monotonicity inequality
         # h(R-vars) >= h(non_join_variable/join_variable)
         # e.g., h(0T_1_2) >= h(0T), h(0MC_1) >= h(0MC), h(0T_1) >= h(1)
-        constraint, contraint_id = (
+        constraint, constraint_id = (
             lp_variables[alias_variables] >= lp_variables[non_join_variable],
             f"Mono Ineq.: H({alias_variables}) >= H({non_join_variable})",
         )
         if verbose:
-            print(f"Constraint {contraint_id}")
-        solver.Add(constraint, contraint_id)
+            print(f"Constraint {constraint_id}")
+        solver.Add(constraint, constraint_id)
         for pool_id in pool_ids:
-            constraint, contraint_id = (
+            constraint, constraint_id = (
                 lp_variables[alias_variables] >= lp_variables[str(pool_id)],
                 f"Mono Ineq.: H({alias_variables}) >= H({str(pool_id)})",
             )
             if verbose:
-                print(f"Constraint {contraint_id}")
-            solver.Add(constraint, contraint_id)
+                print(f"Constraint {constraint_id}")
+            solver.Add(constraint, constraint_id)
 
         # add the additivity inequality
         # h(R-vars) <= sum_{X in R} h(X)
         # e.g., h(0T_1_2) <= h(0T) + h(1) + h(2)
         lp_variables_in_relation = [non_join_variable_lp_var] + [lp_variables[str(pool_id)] for pool_id in pool_ids]
-        constraint, contraint_id = (
+        constraint, constraint_id = (
             lp_variables[alias_variables] <= solver.Sum(lp_variables_in_relation),
             f"Additivity Ineq.: H({alias_variables}) <= H({non_join_variable}) + "
             + " + ".join([f"H({str(pool_id)})" for pool_id in pool_ids]),
         )
         if verbose:
-            print(f"Constraint {contraint_id}")
-        solver.Add(constraint, contraint_id)
+            print(f"Constraint {constraint_id}")
+        solver.Add(constraint, constraint_id)
 
     # create the objective:
     #  sum_{R in relations}h(R-vars) - (# appearances of join_vars)h(join_vars)
