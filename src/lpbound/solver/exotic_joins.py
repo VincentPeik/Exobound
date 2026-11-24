@@ -289,6 +289,7 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
             for key, norms_dict in p_norms.items():
                 p_norms_list[key] = [norms_dict[p] for p in sorted(norms_dict.keys())]
             return p_norms_list
+            # TODO need to make sure that when injecting norms, both table_alias and column_name are in full UPPER case
         case "LEFT":
             return left_outer_join_estimation(**args)
         case "RIGHT":

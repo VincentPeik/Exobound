@@ -21,6 +21,7 @@ def run_solver(
     join_pool_map = join_graph.join_pool_map
     join_pool_alias_map = join_graph.join_pool_alias_map
     aliases = list(join_graph.vertices.keys())
+    join_pool_domain_size = join_graph.join_pool_domain_size
 
     if method == "berge":
         return run_berge_lp_solver(
@@ -53,7 +54,8 @@ def run_solver(
                     compute_p_norms_fast=compute_p_norms_fast,
                     timer=timer,
                     overwrite_p=p,
-                    columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+                    columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
+                    join_pool_domain_size=join_pool_domain_size
                 )
                 p_norms[p] = solution
             return p_norms[1], p_norms
@@ -70,7 +72,8 @@ def run_solver(
                 compute_p_norms=compute_p_norms,
                 compute_p_norms_fast=compute_p_norms_fast,
                 timer=timer,
-                columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
+                columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool,
+                join_pool_domain_size=join_pool_domain_size
             )
     else:
         raise ValueError(f"Method {method} not supported")

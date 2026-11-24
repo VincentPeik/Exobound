@@ -30,11 +30,13 @@ def run_base_lp_solver(
         compute_p_norms_fast: bool = False,
         timer=None,
         overwrite_p=None,
-        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None
+        columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
+        # TODO could leave out the to_join_pool part if we reuse the reg. join_pool_map? Some lower-vs upper case problems there. Otherwise, doable.
+        join_pool_domain_size=None
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
     # initialize solver and create variables for the lp program
     solver = pywraplp.Solver.CreateSolver("GLOP")
-
+    join_pool_domain_size = None # TODO delete after testing
     # add constraints
     lp_variables, objective_entropy, entropy_variables_combinations = create_and_get_lp_variables(
         solver,
@@ -87,11 +89,10 @@ def run_base_lp_solver(
         solver.Maximize(lp_variables[objective_entropy])
 
         if dump_lp_program_file:
+            lp_object = solver.ExportModelAsLpFormat(False)
+            lp_string = str(lp_object)  # Convert SwigPyObject to string
             with open(dump_lp_program_file, "w") as f:
-                lp_object = solver.ExportModelAsLpFormat(False)
-                lp_string = str(lp_object)  # Convert SwigPyObject to string
-                with open(dump_lp_program_file, "w") as f:
-                    f.write(lp_string)
+                f.write(lp_string)
 
         time_before = time.perf_counter()
 
@@ -123,6 +124,7 @@ def run_base_lp_solver(
             return 2 ** solution_cardinality, active_constraints
 
     if compute_p_norms or compute_p_norms_fast:
+        assert columns_to_compute_norms_for_to_join_pool, "Need to specify columns to compute the norms for"
 
         if domain_size_statistics:
             is_groupby = True
@@ -142,7 +144,7 @@ def run_base_lp_solver(
             ps_to_compute = range(0, 11 + 1)
 
         if is_groupby:
-            groupby_pools = columns_to_compute_norms_for_to_join_pool.values()
+            groupby_pools = columns_to_compute_norms_for_to_join_pool.values() #TODO assumes all group_by vars get added to compute norms for
             sorted_groupby_pools = sorted(list(set(groupby_pools)))
             combined_gby_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
 
@@ -154,14 +156,6 @@ def run_base_lp_solver(
             if verbose:
                 print("updated objective entropy:", objective_entropy)
 
-        if not columns_to_compute_norms_for_to_join_pool:  # not a group_by_query
-            # TODO doesn't make sense, we need some columns passed to compute norms on
-            # no columns to compute for -> probably a select * query
-            # -> just use any existing join pool
-            alias_col_pair, pool_id = list(join_pool_map.items())[0]
-            columns_to_compute_norms_for_to_join_pool = {alias_col_pair: pool_id}
-            # TODO set/use some kind of flag that this is not a groupby query -> can't do all those nice groupby things like setting the objective to _2_3 or similar
-            raise NotImplementedError
         for col_to_compute_for in columns_to_compute_norms_for_to_join_pool.keys():
             p_norms[col_to_compute_for] = {}
 
@@ -172,8 +166,20 @@ def run_base_lp_solver(
                     p = overwrite_p
                 if compute_p_norms:
                     if p == 0:
-                        # max h(join_var)
-                        solver.Maximize(lp_variables[target_var]) # TODO replace with taking min l0 from input stats for those join columns
+                        if join_pool_domain_size:
+                            # TODO double check that join_pool_domain_size also gets computed for injected norms
+                            table, column = col_to_compute_for
+                            key = (table, column.upper())
+                            cur_pool_id = join_pool_map[key]
+                            min_l0 = join_pool_domain_size[cur_pool_id]
+                            p_norms[col_to_compute_for][
+                                p] = min_l0  # TODO: double check if exponent-ing here would be needed
+                            continue  # TODO check that it is fine that we are kind of skipping the regular solving and processing part
+                        # TODO if it is the join column take the min of the 2 joining columns, otherwise just pass the l0
+                        #  -> maybe can get the l0s from the join graph (also with the fake join pools for extra col_to_comp_norms)
+                        else:
+                            # max h(join_var)
+                            solver.Maximize(lp_variables[target_var])
                     elif p == 11:  # l_inf norm
                         # max h(All_vars) - h(join_var)
                         solver.Maximize(lp_variables[objective_entropy] - lp_variables[target_var])
@@ -214,8 +220,14 @@ def run_base_lp_solver(
                     time_before = time.perf_counter()
 
                     if p == 0:
-                        # max h(join_var)
-                        norm_estimate = lp_variables[target_var].solution_value()
+                        if join_pool_domain_size:
+                            table, column = col_to_compute_for
+                            key = (table, column.upper())
+                            cur_pool_id = join_pool_map[key]
+                            min_l0 = join_pool_domain_size[cur_pool_id]
+                            norm_estimate = min_l0
+                        else:
+                            norm_estimate = lp_variables[target_var].solution_value()
                     elif p == 11:  # l_inf norm
                         norm_estimate = lp_variables[objective_entropy].solution_value() - lp_variables[
                             target_var].solution_value()
