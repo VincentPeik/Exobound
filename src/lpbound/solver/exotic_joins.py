@@ -49,15 +49,16 @@ def estimate_duckdb_explain_json(json_dict: dict, config: LpBoundConfig,
         right_map_stub_col_to_real_col_name = {}
         if _subtree_contains_join(left_child_node):
             left_table, left_join_column, left_norms_to_inject, left_map_stub_col_to_real_col_name = handle_subtree_join(
-                "0", left_join_column, left_child_node, schema_data)
+                "0", left_join_column, left_child_node, schema_data, columns_to_compute_norms_for)
             norms_to_inject.update(left_norms_to_inject)
+            left_predicate_str = ""
             left_predicate_str = ""
         else:
             left_table, left_predicate_str = _find_base_table_in_duckdb_explain(left_child_node)
 
         if _subtree_contains_join(right_child_node):
             right_table, right_join_column, right_norms_to_inject, right_map_stub_col_to_real_col_name = handle_subtree_join(
-                "1", right_join_column, right_child_node, schema_data)
+                "1", right_join_column, right_child_node, schema_data, columns_to_compute_norms_for)
             norms_to_inject.update(right_norms_to_inject)
             right_predicate_str = ""
         else:
@@ -91,7 +92,7 @@ def estimate_duckdb_explain_json(json_dict: dict, config: LpBoundConfig,
     # raise Exception("Did not find a COMPARISON_JOIN node") # TODO maybe some handling for queries without joins?
 
 
-def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data):
+def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data, columns_to_compute_norms_for):
     """"""
     source_table_of_join_column = _find_source_table_name_to_column(join_column, cur_node, schema_data)
     assert source_table_of_join_column is not None
@@ -226,25 +227,30 @@ def _find_base_table_in_duckdb_explain(json_dict):
     while len(cur_node['children']) == 1 and cur_node['name'] in explain_nodes_to_skip:
 
         if cur_node['name'] == 'FILTER' and not found_filter:
-            found_filter = True
             filter_content = cur_node['extra_info']['Expressions']
-            print("filterstr", filter_content)
-            print(repr(filter_content))
-            print("_")  # TODO test/debug some more...
+            if "optional:" in filter_content:
+                filter_content = ""
+            else:
+                found_filter = True
+                print("filterstr", filter_content)
+                print(repr(filter_content))
+                print("_")  # TODO test/debug some more...
 
         cur_node = cur_node['children'][0]
 
     # end of the while loop -> found a suitable node
     if cur_node['name'] == 'SEQ_SCAN':
         base_table_name = cur_node['extra_info']['Table'].split(".")[-1]
-        if not found_filter:
-            filter_content = cur_node['extra_info'][
-                'Filters']  # TODO probably better to get the filters from the dedicated filter node, too (if it exists). Problem: additional nesting with 'optional'
+        if not found_filter and 'Filters' in cur_node['extra_info']:
+            filter_content = cur_node['extra_info']['Filters']
 
         if isinstance(filter_content, list):
             filter_str = " AND ".join(filter_content)
         else:
             filter_str = filter_content
+
+        if "optional:" in filter_str:
+            filter_str = ""
         return base_table_name, filter_str
     else:
         raise Exception("Unexpected duckdb explain json node:", cur_node['name'])
@@ -291,8 +297,10 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
             return p_norms_list
             # TODO need to make sure that when injecting norms, both table_alias and column_name are in full UPPER case
         case "LEFT":
+            args["left_join_column"] = left_join_column
             return left_outer_join_estimation(**args)
         case "RIGHT":
+            args["right_join_column"] = right_join_column
             return right_outer_join_estimation(**args)
         case "FULL":
             args["left_join_column"] = left_join_column
@@ -332,7 +340,7 @@ def convert_explain_graph_parts_to_query(left_table, right_table, join_condition
 
 def create_exotic_query(left_table, right_table, join_condition,
                         left_table_predicate_str, right_table_predicate_str,
-                        schema_data: BenchmarkSchema, join_type="SEMI"):
+                        schema_data: BenchmarkSchema, join_type="SEMI", qualify_query=True, select_star=False):
     """Aggregates the info from the explain graph into a simple exotic SQL query (DuckDB dialect) with one non-inner join """
     if join_type == "RIGHT_SEMI":
         # DuckDB seems to only support left semi joins.
@@ -363,20 +371,25 @@ def create_exotic_query(left_table, right_table, join_condition,
 
     left_join_column = join_condition.upper().split("=")[0]
     left_join_column = left_join_column.strip()
-    select_clause = left_join_column + " AS jc "
+    if select_star:
+        select_clause = " * "  # TODO gets expanded as a list of each column by the qualify() function which isn't great either...
+    else:
+        select_clause = left_join_column + " AS jc "
 
     join_query = f"""
                     SELECT {select_clause}
                     FROM {left_table} JOIN {right_table} ON ({join_condition})
                     {predicate_str}"""
 
-    # qualify everything here, as the lpbound framework expects aliases, etc.
-    ast = parse_one(join_query)
+    if qualify_query:
+        # qualify everything here, as the lpbound framework expects aliases, etc.
+        ast = parse_one(join_query)
 
-    if schema_data is not None:
-        relations_schema = schema_data["relations"]
-    ast = qualify(ast, quote_identifiers=False, schema=relations_schema)
-    join_query = ast.sql()
+        if schema_data is not None:
+            relations_schema = schema_data["relations"]
+        ast = qualify(ast, expand_stars=False, quote_identifiers=False,
+                      schema=relations_schema)  # TODO double check expand-stars =False doesn't break stuff
+        join_query = ast.sql()
 
     # the sqlglot parser cannot handle "Semi join" as a join type -> qualify with inner join, then add the join type later
     join_type_str = join_type.replace("_", " ")
@@ -445,7 +458,8 @@ def right_anti_join_estimation(query, left_table_alias, right_table_alias,
 
 
 def left_outer_join_estimation(query, left_table_alias, right_table_alias,
-                               columns_to_compute_norms_for: list[AliasColPair], config, injected_norms):
+                               columns_to_compute_norms_for: list[AliasColPair], config, injected_norms,
+                               left_join_column):
     columns_to_compute_norms_for_to_join_pool = {}
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
@@ -465,6 +479,14 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                       )
 
     left_over_p_norms = calculate_left_over_norms(statistics, statistics_no_prefix_trick)
+
+    # the inner join estimation outputs the minimum l0 between left and right side. However, for a left outer join no degrees are cut
+    # so the l0 norm stays the same... This wouldn't be a problem if the prefix trick would get an exact l0 norm, but it is just an approximation
+    l0_left_side = statistics[(left_table_alias, left_join_column.upper(), "*")][0]
+    left_key = (left_table_alias, left_join_column)
+    # overwriting the computed l0 norms with the prefix trimmed l0 norm
+    if left_key in inner_join_p_norms:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
+        inner_join_p_norms[left_key][0] = l0_left_side
 
     output_statistics = {}
     for table_to_compute_for, column_to_compute in columns_to_compute_norms_for:
@@ -488,11 +510,12 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
 
 
 def right_outer_join_estimation(query, left_table_alias, right_table_alias,
-                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms):
+                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms,
+                                right_join_column):
     # switching left and right sides and then estimate as a left outer join
     return left_outer_join_estimation(query, left_table_alias=right_table_alias, right_table_alias=left_table_alias,
                                       columns_to_compute_norms_for=columns_to_compute_norms_for, config=config,
-                                      injected_norms=injected_norms)
+                                      injected_norms=injected_norms, left_join_column=right_join_column)
 
 
 def full_outer_join_estimation(query, left_table_alias, right_table_alias,
@@ -511,11 +534,11 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     if l0_left_side > l0_right_side:
         output_statistics = left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                        columns_to_compute_norms_for,
-                                                       config, injected_norms)
+                                                       config, injected_norms, left_join_column)
     else:
         output_statistics = right_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                         columns_to_compute_norms_for,
-                                                        config, injected_norms)
+                                                        config, injected_norms, right_join_column)
 
     # Overwriting l0 norms of the join columns. For those the assumption that as many distinct values join as possible does not hold.
     # The highest l0 norm for the join column gets produced when no values join. Then the l0 is l0_left + l0_right
@@ -550,7 +573,7 @@ def calculate_left_over_norms(statistics_after_prefix_trick: Stats, statistics_b
                 output_norm = ((p_norms_before_trick[p] ** p) - (p_norms_after_trick[p] ** p)) ** (1 / p)
 
             else:
-                # l_inf -> take the largest p's norm as an overestimate
+                # l_inf. can't compute that via the above formula -> take the largest p's norm as an overestimate
                 output_norm = output_cur_col_p_norms[len(p_norms) - 2]
 
             output_cur_col_p_norms.append(output_norm)
@@ -653,7 +676,8 @@ where d_date between '2002-2-01' and
     limit 100;"""
 
 
-def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI") -> list[str]:
+def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI", depth=1) -> \
+        list[str] | list[tuple[str, list[str]]]:
     """finds all such joins that build leaves of the tree. I.e. joins of that type that operate only on base tables.
     :returns a list of all SQL statements representing those joins"""
     # skipping projections, aggregates, etc.
@@ -663,16 +687,17 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
     if cur_node['name'] == 'COMPARISON_JOIN' or cur_node['name'] == 'CROSS_PRODUCT':
         assert len(cur_node['children']) == 2
         if cur_node['name'] == 'CROSS_PRODUCT':
-            cur_join_type = "CROSS_PRODUCT"
+            cur_join_type = "CROSS_PRODUCT"  # doesn't get handled as a join, more to keep iterating through the tree
         else:
             cur_join_type = cur_node['extra_info']['Join Type']
         left_child_node = cur_node['children'][0]
         right_child_node = cur_node['children'][1]
-        left_result = []
-        right_result = []
+        left_result: list[str] | list[tuple[str, list[str]]] = []
+        right_result: list[str] | list[tuple[str, list[str]]] = []
         if _subtree_contains_join(left_child_node):
             try:
-                left_result = extract_special_join_queries_from_explain_tree(left_child_node, schema_data, join_type)
+                left_result = extract_special_join_queries_from_explain_tree(left_child_node, schema_data, join_type,
+                                                                             depth=depth)
             except Exception as e:
                 # if the subtree cannot be parsed, just skip it and continue with the other subtree
                 print("exception occurred, dropping subtree")
@@ -680,16 +705,76 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
                 left_result = []
         if _subtree_contains_join(right_child_node):
             try:
-                right_result = extract_special_join_queries_from_explain_tree(right_child_node, schema_data, join_type)
+                right_result = extract_special_join_queries_from_explain_tree(right_child_node, schema_data, join_type,
+                                                                              depth=depth)
             except Exception as e:
                 print("exception occurred, dropping subtree")
                 print(e)
                 right_result = []
+
+        if cur_join_type == "CROSS_PRODUCT":
+            return left_result + right_result
+        if depth > 1:
+            left = False
+            right = False
+            if left_result and not right_result and len(left_result) == 1:
+                prev_res = left_result[0]
+                if isinstance(prev_res, tuple):  # TODO more robust handling
+                    prev_res: tuple[str, list[str]] = prev_res
+                    base_query, prev_join_types = prev_res
+                else:
+                    base_query = prev_res
+                    prev_join_types = []
+                left = True
+            elif right_result and not left_result and len(right_result) == 1:
+                prev_res = right_result[0]
+                if isinstance(prev_res, tuple):  # TODO more robust handling
+                    prev_res: tuple[str, list[str]] = prev_res
+                    base_query, prev_join_types = prev_res
+                else:
+                    base_query = prev_res
+                    prev_join_types = []
+                right = True
+            else:
+                base_query = None
+                prev_join_types = []
+
+            if base_query and (cur_join_type == join_type or join_type == "ANY"):
+                if "WITH" in base_query:
+                    return [(base_query, prev_join_types)]
+
+                left_join_column, right_join_column = _extract_join_columns(cur_node)
+                if left:
+                    left_table = "STUB_TABLE_0"
+                    left_predicate_str = ""
+                    right_table, right_predicate_str = _find_base_table_in_duckdb_explain(right_child_node)
+                else:
+                    assert right
+                    right_table = "STUB_TABLE_0"
+                    right_predicate_str = ""
+                    left_table, left_predicate_str = _find_base_table_in_duckdb_explain(left_child_node)
+
+                # TODO also need to include aliases for the case where the left and right side are the same base table, but different versions (?)
+                # TODO also for the case where there are actual aliases involved
+                join_condition = f"{left_table}.{left_join_column} = {right_table}.{right_join_column}"
+
+                join_sql = create_exotic_query(left_table, right_table, join_condition, left_predicate_str,
+                                               right_predicate_str, schema_data, cur_join_type, qualify_query=False,
+                                               select_star=False)
+                join_sql = " ".join(join_sql.split())
+                combined_query = f"WITH STUB_TABLE_0 AS ({base_query}) {join_sql}"  # TODO qualify this
+                # TODO make it a select count(*) query
+                # TODO subquery needs to select all columns (though maybe not really...?)
+                # TODO track join types and pass it up/track to add to jsonl file as tag or similar...
+                return [(combined_query, [cur_join_type] + prev_join_types)]
+
         combined_result = left_result + right_result
+        # TODO need to pile additional joins on there. Keep track of either depth or just list of added joins. E.g. ["SEMI", "LEFT"] or ["RIGHT] or [], etc.
 
         if combined_result:
             return combined_result
-        elif cur_join_type == join_type:
+        elif cur_join_type == join_type or join_type == "ANY":
+            # subtree searches didn't find any more joins -> probably a leaf join TODO could also be that the subtree wasn't parsable/supported...
             left_join_column, right_join_column = _extract_join_columns(cur_node)
             left_table, left_predicate_str = _find_base_table_in_duckdb_explain(left_child_node)
             right_table, right_predicate_str = _find_base_table_in_duckdb_explain(right_child_node)
@@ -697,9 +782,12 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             # TODO also for the case where there are actual aliases involved
             join_condition = f"{left_table}.{left_join_column} = {right_table}.{right_join_column}"
 
+            select_star = True if depth > 1 else False
             join_sql = create_exotic_query(left_table, right_table, join_condition, left_predicate_str,
-                                           right_predicate_str, schema_data, join_type)
+                                           right_predicate_str, schema_data, cur_join_type, select_star=select_star)
             join_sql = " ".join(join_sql.split())
+            if depth > 1:
+                return [(join_sql, [cur_join_type])]
             return [join_sql]
         else:
             return []
@@ -747,7 +835,7 @@ def estimate_exotic_query(query_to_run: str, config: LpBoundConfig, columns_to_c
     return estimate_duckdb_explain_json(json_dict, config, columns_to_compute_norms_for)
 
 
-def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None, use_jsonl=False):
+def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None, use_jsonl=False, depth=1):
     if join_types_to_handle is None:
         join_types_to_handle = ["SEMI", "RIGHT_SEMI"]
     config = LpBoundConfig(
@@ -770,76 +858,109 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
 
     number_skipped_queries = 0
     # read the query from the workload file
-    with open(workload_file, "r") as f:
-        if use_jsonl:
-            json_objects = [json.loads(json_str) for json_str in f.readlines()]
-            ids_queries = [(json_obj["id"], json_obj["query"]) for json_obj in json_objects]
-        else:
-            ids_queries = list(enumerate(f.readlines()))
 
     for join_type in join_types_to_handle:
-        new_benchmark_name = benchmark + "_" + join_type
+        new_benchmark_name = benchmark + "_" + join_type + "_" + str(depth)
         if use_jsonl:
             output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}_queries_ids.jsonl"
         else:
             output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}Queries.sql"
+        # emptying output file
+        with open(output_file, "w") as _:
+            pass
         all_special_join_queries = []
-        for query_id, query_to_process in ids_queries:
-            try:
-                json_dict = produce_explain_plan_as_json(query_to_process, config)
-                cur_special_join_queries = extract_special_join_queries_from_explain_tree(json_dict, schema_data,
-                                                                                          join_type)
+        next_id = 0
+        with open(workload_file, "r") as f:
+            for line in f:
                 if use_jsonl:
-                    cur_special_join_queries = [(query_id, query) for query in cur_special_join_queries]
-                if cur_special_join_queries:
-                    print_explain_tree(query_to_process, con)
-                    print(query_to_process)
-                    print("On query: ", query_id)
-                    print("____")
-                all_special_join_queries += cur_special_join_queries
-
-            except Exception as e:
-                number_skipped_queries += 1
-                print("Exception on query: ", query_id)
-                print(type(e), e)
-                if len(e.args) > 0 and e.args[0] == "Unexpected duckdb explain json node:":
-                    print("unexpected json node", e.args[1])
-                    print_explain_tree(query_to_process, con)
-                elif isinstance(e, NotImplementedException) or isinstance(e, InternalException):
-                    print("Unsupported query by duckdb optimizer")
-                elif isinstance(e, sqlglot.errors.OptimizeError) and "Unknown column: rowid" in str(e):
-                    print("duckdb optimizer converted something into a condition based on rowids?")
-                elif isinstance(e, AssertionError):
-                    traceback.print_exc()
-                    print("Assertion error")
-                # elif isinstance(e, BinderException):
-                # print("Likely problem with SQLStorm query")
-                # if "Referenced table " in str(e) and " not found!" in str(e):
-                #    print("table not appearing in FROM clause")
-                # elif "must appear in the GROUP BY clause or must be part of an aggregate function" in str(e):
-                #     print("used column not appearing in GROUP BY clause")
-                elif isinstance(e, CatalogException) and "Scalar Function with name" in str(
-                        e) and " does not exist!" in str(e):
-                    print("function not supported by duckdb")
-                elif isinstance(e, sqlglot.errors.ParseError) or isinstance(e, sqlglot.errors.OptimizeError):
-                    print("Cannot be parsed by SQLGlot")
+                    json_obj = json.loads(line)
+                    query_id = json_obj["id"]
+                    query_to_process = json_obj["query"]
                 else:
-                    # pass
-                    query = query_to_process.replace(";", "")
-                    print(query)
-                    try:
-                        con.execute(query)
+                    query_id = next_id
+                    next_id += 1
+                    query_to_process = line
+                # for query_id, query_to_process in ids_queries:
+                try:
+                    json_dict = produce_explain_plan_as_json(query_to_process, config)
+                    cur_special_join_queries = extract_special_join_queries_from_explain_tree(json_dict, schema_data,
+                                                                                              join_type, depth=depth)
+                    if use_jsonl:
+                        cur_special_join_queries = [(query_id, query) for query in cur_special_join_queries]
+                    if depth == 1 or not use_jsonl:
+                        all_special_join_queries += cur_special_join_queries
+                    else:  # Too many queries to store in memory? -> TODO double check if we can revert to one output file in the end
+                        # TODO filtering out duplicate queries here somehow?
+                        output = []
+                        for query_id, query_body in cur_special_join_queries:
+                            if len(query_body) == 2:
+                                query_sql, query_join_list = query_body
+                                if depth == 2 and len(query_join_list) == 1:
+                                    # query contains only 1 join -> skip
+                                    continue
+                            else:
+                                query_sql = query_body
+                                query_join_list = None
+                            if use_jsonl:
+                                data_dict = {"id": query_id, "query": query_sql, "join_list": query_join_list}
+                                json_str = json.dumps(data_dict)
+                                output.append(json_str)
+                            else:
+                                output.append(query_sql)
 
-                        print_explain_tree(query, con)
-                    except Exception:
-                        print("DuckDB can't handle the query, either the query has errors or uses unsupported parts",
-                              query)
+                        if not output:
+                            continue  # no queries produced
+                        with open(output_file, "a") as f:
+                            f.writelines("\n".join(output) + "\n")
+
+                except Exception as e:
+                    number_skipped_queries += 1
+                    print("Exception on query: ", query_id)
+                    print(type(e), e)
+                    # traceback.print_exc() TODO disabled for memory/runtime concerns? -> check if actually a problem
+                    if len(e.args) > 0 and e.args[0] == "Unexpected duckdb explain json node:":
+                        print("unexpected json node", e.args[1])
+                        # print_explain_tree(query_to_process, con)
+                    elif isinstance(e, NotImplementedException) or isinstance(e, InternalException):
+                        print("Unsupported query by duckdb optimizer")
+                    elif isinstance(e, sqlglot.errors.OptimizeError) and "Unknown column: rowid" in str(e):
+                        print("duckdb optimizer converted something into a condition based on rowids?")
+                    elif isinstance(e, AssertionError):
+                        traceback.print_exc()
+                        print("Assertion error")
+                    # elif isinstance(e, BinderException):
+                    # print("Likely problem with SQLStorm query")
+                    # if "Referenced table " in str(e) and " not found!" in str(e):
+                    #    print("table not appearing in FROM clause")
+                    # elif "must appear in the GROUP BY clause or must be part of an aggregate function" in str(e):
+                    #     print("used column not appearing in GROUP BY clause")
+                    elif isinstance(e, CatalogException) and "Scalar Function with name" in str(
+                            e) and " does not exist!" in str(e):
+                        print("function not supported by duckdb")
+                    elif isinstance(e, sqlglot.errors.ParseError) or isinstance(e, sqlglot.errors.OptimizeError):
+                        print("Cannot be parsed by SQLGlot")
                     else:
-                        # The problem is not with the query itself/DuckDB's part
-                        # raise e # TODO revert back to raising the error?
-                        pass
-                # skip this query and continue
-                continue
+                        # pass
+                        query = query_to_process.replace(";", "")
+                        print(query)
+                        try:
+                            con.execute(query)
+
+                            # print_explain_tree(query, con)
+                        except Exception:
+                            print(
+                                "DuckDB can't handle the query, either the query has errors or uses unsupported parts",
+                                query)
+                        else:
+                            # The problem is not with the query itself/DuckDB's part
+                            # raise e # TODO revert back to raising the error?
+                            pass
+                    # skip this query and continue
+                    continue
+
+        if depth > 1:
+            # already wrote to file earlier...
+            return
 
         print(f"skipped {number_skipped_queries} queries that caused exceptions")
 
@@ -862,7 +983,12 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
             f.writelines("\n".join(output))
 
 
-def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, use_jsonl=False):
+def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, use_jsonl=False, rebuild_stats=True,
+                       use_base_schema=False):
+    if use_base_schema:
+        true_benchmark_name = benchmark
+        base_schema_name = "sqlstorm_tpc-ds"
+        benchmark = base_schema_name
     config = LpBoundConfig(
         benchmark_name=benchmark,
         num_mcvs=5000,
@@ -871,10 +997,15 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
         enable_groupby=False,
     )
     # TODO all use the tpcds_duckdb benchmark. So either need to always rebuild for each benchmark or need to
-    # create .db files for each or need to use one schema for all of them...
-    lpbound_solver.build_lpbound_statistics(config)  # TODO enable/disable periodically?
+    #  create .db files for each or need to use one schema for all of them...
+    if rebuild_stats:
+        lpbound_solver.build_lpbound_statistics(config)
 
-    schema_path = f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json"
+    if use_base_schema:
+        schema_path = f"{LpBoundPaths.SCHEMAS_DIR}/sqlstorm_tpc-ds_schema.json"
+        benchmark = true_benchmark_name
+    else:
+        schema_path = f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json"
     with open(schema_path, "r") as f:
         schema_data: BenchmarkSchema = json.load(f)
 
@@ -918,17 +1049,28 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
             1]  # select clause should look like: "SELECT table.col alias" # TODO fix case where it doesn't... Like when there is a subquery...
         if not "." in select_column:
             print(select_column)
-            ast = parse_one(query_sql)
-            ast = qualify(ast, schema=schema_data['relations'], quote_identifiers=False)
+            try:
+                ast = parse_one(query_sql)
+                ast = qualify(ast, schema=schema_data['relations'], quote_identifiers=False)
+            except Exception as e:
+                print("Error when qualifying query: ", query_id)
+                print(str(e))
+                continue
+
             select_node = ast.find(exp.Select)
-            print(repr(select_node))
             one_column_alias = select_node.expressions[0]
-            table = one_column_alias.this.table
-            column = one_column_alias.this.this  # TODO double check. # TODO Count(*). Also TODO: TOP_N nodes in duckdb_explain plans
+            if isinstance(one_column_alias, exp.Alias):
+                column_node = one_column_alias.this
+            else:
+                assert isinstance(one_column_alias, exp.Column)
+                column_node = one_column_alias
+
+            table = column_node.table
+            column = column_node.this.this
         else:
             table, column = select_column.split(".", maxsplit=1)
-        columns_to_compute_norms_for = [(table.upper(), column)]
-
+        columns_to_compute_norms_for = [(table.upper(), column.lower())]
+        print("cols", columns_to_compute_norms_for)
         # estimation while catching exceptions caused by unsupported queries
         try:
             p_norms = estimate_exotic_query(query_sql, config, columns_to_compute_norms_for)
@@ -937,6 +1079,7 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
 
             print("for query: ", query_sql)
             print(type(e), e)
+            traceback.print_exc()
             if (isinstance(e, ValueError) or
                     isinstance(e, BinderException) or isinstance(e, ParserException) or
                     (len(e.args) > 0 and e.args[0] == "Unexpected duckdb explain json node:")
@@ -1047,23 +1190,36 @@ if __name__ == "__main__":
     )
     schema_data = load_benchmark_schema(config)
 
-    # TODO test base SQLStorm-TPC-DS benchmark
     benchmark_est = True
     use_jsonl = True
+
+    # building queries with 2 joins
+    #build_special_join_benchmark(join_types_to_handle=["ANY"], use_jsonl=use_jsonl, depth=2)
+    #exit()
+    # TODO test base SQLStorm-TPC-DS benchmark
+
     if benchmark_est:
-        join_types = [#"SEMI",
-                      # "RIGHT_SEMI",
-                      # "ANTI", "RIGHT_ANTI", # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
-                      "LEFT",
-                      #"RIGHT",
-                      #"FULL"
-                      ]
-        # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=use_jsonl)
-        # exit()
+        join_types = [  # "SEMI",
+            # "RIGHT_SEMI",
+            # "ANTI", "RIGHT_ANTI",
+            # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
+            # "LEFT",
+            # "RIGHT",
+            # "FULL"
+            "ANY_2"
+        ]
         for join_type in join_types:
             print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
-            estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl)
+
+            rebuild_stats = True
+            if len(join_types) == 1:
+                rebuild_stats = False
+
+            use_base_schema = True if join_type == "ANY_2" else False
+            # TODO write an estimate benchmark function that just measures l1?
+            estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl, rebuild_stats=rebuild_stats,
+                               use_base_schema=use_base_schema)
             accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
                                                                 test_type="exotic_joins", stop_plotting_early=True,
                                                                 stop_after=10, plot_title=join_type + " Join")
@@ -1133,10 +1289,6 @@ if __name__ == "__main__":
         plt.ylabel("overestimation quotient (log-scale)")
         plt.legend()
         plt.show()
-
-# TODO optimized vs physical plan layout:
-# optimized_only: has some less different nodes, join is called Comparison_join, sometimes gets an extra Filter Node
-# physical only: more nodes, join is called Hash_join (or maybe sometimes other type of join used), also sometimes gets extra filter node. Projections are directly in the Seq_scan table
 
 # TODO: anti-join and right-semi join sometimes have different join conditions in the explain plan, e.g. "is not distinct from"
 # seems to happen with "DELIM" joins, which seem to be caused by the "where exists (...)" formulation of semi/anti joins
