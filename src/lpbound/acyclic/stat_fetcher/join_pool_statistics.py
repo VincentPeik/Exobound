@@ -40,7 +40,7 @@ def compute_join_pool_domain_size(
         for (alias_key, col_key, gby_key) in statistics.keys():
             if (alias, col) == (alias_key, col_key):  # and 0 in statistics[(alias, col, gby_key)]:
                 if injected_norms and (alias, col) in injected_norms:
-                    l0 = injected_norms[(alias, col)][0] # TODO double check if we ever get here
+                    l0 = injected_norms[(alias, col)][0]  # TODO double check if we ever get here
                     print("new")
                 # TODO double check what gby_key should be here? probably only "*" or containing "|"
                 else:
@@ -61,6 +61,8 @@ def compute_join_pool_domain_size(
             else:
                 sql = produce_domain_size_sql(v, join_column, join_graph.is_groupby)
                 domain_size = execute_fetchone_sql(con, sql)
+                assert v.alias != "STUB_TABLE_0", "Can't do that for stub tables " + str(
+                    injected_norms) + " " + v.alias + " " + join_column
                 # print(sql, domain_size)
                 assert domain_size is not None and len(domain_size) > 0
                 l0 = domain_size[0]

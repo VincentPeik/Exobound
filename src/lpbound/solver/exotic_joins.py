@@ -187,7 +187,7 @@ def _resolve_column_index(cur_node, column_index):
 
 
 def _find_source_table_name_to_column(column_to_resolve, cur_node, schema_data) -> str | None:
-    """finds the base table a column comes from. TODO: edge case where it could come from multiple columns
+    """finds the base table a column comes from. TODO: edge case where it could come from multiple tables
     returns: the base table name or None if not found"""
     while len(cur_node['children']) == 1 and cur_node['name'] in explain_nodes_to_skip:
         if cur_node['name'] == 'Projection':
@@ -232,9 +232,9 @@ def _find_base_table_in_duckdb_explain(json_dict):
                 filter_content = ""
             else:
                 found_filter = True
-                print("filterstr", filter_content)
-                print(repr(filter_content))
-                print("_")  # TODO test/debug some more...
+                # print("filterstr", filter_content)
+                # print(repr(filter_content))
+                # print("_")  # TODO test/debug some more...
 
         cur_node = cur_node['children'][0]
 
@@ -271,8 +271,14 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
     # TODO later just use schema_data here already, but we still need to update the schema for the new queries...
     accuracy_acyclic.extract_vars_to_update_schema(join_query, schema_path)
 
+    # reduce columns_to_compute_norms_for to just the columns in the current join, i.e. only from the left/right table
+    cur_columns_to_compute_norms_for = columns_to_compute_norms_for.copy()
+    for table, column in columns_to_compute_norms_for:
+        if not table.upper() == left_table.upper() and not table.upper() == right_table.upper():
+            cur_columns_to_compute_norms_for.remove((table, column))
+
     args = {"query": join_query, "left_table_alias": left_table.upper(), "right_table_alias": right_table.upper(),
-            "columns_to_compute_norms_for": columns_to_compute_norms_for, "config": config,
+            "columns_to_compute_norms_for": cur_columns_to_compute_norms_for, "config": config,
             "injected_norms": norms_to_inject}
 
     match join_type:
@@ -287,7 +293,7 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
         case "INNER":
             # delegate back to the regular solver
             _, p_norms = lpbound_solver.estimate_p_norms(join_query, config,
-                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                         columns_to_compute_norms_for=cur_columns_to_compute_norms_for,
                                                          injected_norms=norms_to_inject)
             # convert from the norms themselves being in dict form to list form
             # in this file, norms are always handled as lists (as they are also injected as lists) # TODO change it to that version everywhere maybe
@@ -308,7 +314,6 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
             return full_outer_join_estimation(**args)
         case _:
             raise ValueError(f"Unexpected join type {join_type}")
-        # TODO handle/catch those "SINGLE"/"MARK" joins somehow...
 
 
 def convert_explain_graph_parts_to_query(left_table, right_table, join_condition,
@@ -545,14 +550,12 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     left_key = (left_table_alias, left_join_column)
     right_key = (right_table_alias, right_join_column)
 
-    # overwriting the computed l0 norms with the sum of both input norms
+    # overwriting the computed l0 norms with the sum of both input norms. (For the join column only)
     if left_key in output_statistics:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
         output_statistics[left_key][0] = l0_left_side + l0_right_side
     elif right_key in output_statistics:
         output_statistics[right_key][0] = l0_left_side + l0_right_side
-    else:
-        # TODO check if that is okay? -> probably is
-        pass
+
     return output_statistics
 
 
@@ -984,7 +987,7 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
 
 
 def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, use_jsonl=False, rebuild_stats=True,
-                       use_base_schema=False):
+                       use_base_schema=False, specific_join_order_to_use=None):
     if use_base_schema:
         true_benchmark_name = benchmark
         base_schema_name = "sqlstorm_tpc-ds"
@@ -1031,11 +1034,12 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
             json_dict = json.loads(cur_line)
             query_id = int(json_dict["id"])
             query_sql = json_dict["query"]
+            if specific_join_order_to_use and json_dict["join_list"] != specific_join_order_to_use:
+                continue
         else:
             query_id = cur_query_id
             cur_query_id += 1
             query_sql = cur_line
-
         if update_schema:
             accuracy_acyclic.extract_vars_to_update_schema(query_sql, schema_path)  # TODO disable after running once...
             continue
@@ -1045,10 +1049,10 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
         #  Ideally find out which columns are actually used further up the tree
         # columns_to_compute_norms_for = get_all_columns_of_query(query_sql, schema_data)
         # using the select clause for getting the cols
-        select_column = query_sql.split(" ")[
-            1]  # select clause should look like: "SELECT table.col alias" # TODO fix case where it doesn't... Like when there is a subquery...
-        if not "." in select_column:
-            print(select_column)
+        select_column = query_sql.split(" ")[1]  # select clause should look like: "SELECT table.col alias"
+        if "." in select_column:
+            table, column = select_column.split(".", maxsplit=1)
+        else:
             try:
                 ast = parse_one(query_sql)
                 ast = qualify(ast, schema=schema_data['relations'], quote_identifiers=False)
@@ -1057,27 +1061,39 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
                 print(str(e))
                 continue
 
-            select_node = ast.find(exp.Select)
-            one_column_alias = select_node.expressions[0]
-            if isinstance(one_column_alias, exp.Alias):
-                column_node = one_column_alias.this
-            else:
-                assert isinstance(one_column_alias, exp.Column)
-                column_node = one_column_alias
+            try:
+                select_node = ast.find(exp.Select)
+                one_column_alias = select_node.expressions[0]
+                if isinstance(one_column_alias, exp.Alias):
+                    column_node = one_column_alias.this
+                else:
+                    assert isinstance(one_column_alias, exp.Column)
+                    column_node = one_column_alias
 
-            table = column_node.table
-            column = column_node.this.this
-        else:
-            table, column = select_column.split(".", maxsplit=1)
+                table = column_node.table
+                column = column_node.this.this
+                # checking if the table name is an alias (the alias of a CTE) and resolving it to the base table name
+                CTE = ast.find(exp.CTE)
+                if CTE and CTE.alias.upper() == table.upper():
+                    json_plan = produce_explain_plan_as_json(query_sql, config)
+                    base_table_name = _find_source_table_name_to_column(column.upper(), cur_node=json_plan,
+                                                                        schema_data=schema_data)
+                    table = base_table_name
+
+            except Exception as e:
+                print("Could not derive columns_to_compute_norms_for for query", query_id)
+                print(e)
+                continue
+
         columns_to_compute_norms_for = [(table.upper(), column.lower())]
-        print("cols", columns_to_compute_norms_for)
-        # estimation while catching exceptions caused by unsupported queries
+
+        # estimate while catching exceptions caused by unsupported queries
         try:
             p_norms = estimate_exotic_query(query_sql, config, columns_to_compute_norms_for)
         except Exception as e:
             # TODO disable exception catching and address the individual problems. Likely incomplete schemas and assertion errors in my code...
 
-            print("for query: ", query_sql)
+            print("for query: ", query_id)
             print(type(e), e)
             traceback.print_exc()
             if (isinstance(e, ValueError) or
@@ -1113,7 +1129,9 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
             else:
                 true_norms_df.to_csv(result_path_true_norms, index=False, mode="a", header=False)
 
-    assert wrote_true_norms_once, "no queries estimated?"
+    if not wrote_true_norms_once:
+        print("no queries estimated?")
+        return False
     result_dictionary = {
         "QueryID": effective_query_names,
         "lpbound_Estimate": estimates,
@@ -1130,6 +1148,7 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
 
     estimation_result_path = f"{LpBoundPaths.RESULTS_DIR}/exotic_joins/{benchmark}"
     result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
+    return True
 
 
 def get_all_columns_of_query(query, schema_data):
@@ -1194,8 +1213,8 @@ if __name__ == "__main__":
     use_jsonl = True
 
     # building queries with 2 joins
-    #build_special_join_benchmark(join_types_to_handle=["ANY"], use_jsonl=use_jsonl, depth=2)
-    #exit()
+    # build_special_join_benchmark(join_types_to_handle=["ANY"], use_jsonl=use_jsonl, depth=2)
+    # exit()
     # TODO test base SQLStorm-TPC-DS benchmark
 
     if benchmark_est:
@@ -1216,13 +1235,33 @@ if __name__ == "__main__":
             if len(join_types) == 1:
                 rebuild_stats = False
 
+            group_specific_join_orderings = True
+            if group_specific_join_orderings:
+                all_join_types = ["INNER",
+                                  "SEMI", "RIGHT_SEMI",
+                                  # "ANTI", "RIGHT_ANTI",
+                                  "LEFT", "RIGHT", "FULL"
+                                  ]
+                all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
+                all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
+                # all_join_orderings = [["FULL", "RIGHT"]]
+            else:
+                all_join_orderings = [join_type]
+
             use_base_schema = True if join_type == "ANY_2" else False
             # TODO write an estimate benchmark function that just measures l1?
-            estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl, rebuild_stats=rebuild_stats,
-                               use_base_schema=use_base_schema)
-            accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
-                                                                test_type="exotic_joins", stop_plotting_early=True,
-                                                                stop_after=10, plot_title=join_type + " Join")
+            for join_order in all_join_orderings:
+                print("current join order", join_order)
+                estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl,
+                                                       rebuild_stats=rebuild_stats,
+                                                       use_base_schema=use_base_schema,
+                                                       specific_join_order_to_use=join_order)
+                if not estimated_queries:
+                    continue
+                plot_title = " + ".join(join_order) + " Joins"
+                accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
+                                                                    test_type="exotic_joins", stop_plotting_early=True,
+                                                                    stop_after=-1, plot_title=plot_title)
 
         exit()
 

@@ -441,7 +441,8 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             print("on query " + str(i))
             print("lpbound_estimate", estimated_norms_dict["lpbound_Estimate"][i])
             print("l1", estimated_norms_dict["l1"][i])
-            print("loose_est_l1", estimated_norms_dict["loose_est_l1"][i])
+            if plot_loose_bounds:
+                print("loose_est_l1", estimated_norms_dict["loose_est_l1"][i])
             print("------------")
 
         overestimation_dict[query_id] = {}
@@ -464,18 +465,17 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             diff = estimated_norm_looser_bounds - estimated_norm
 
             check_for_underestimation = True  # TODO some temporary thing as well
-            if 1 - 0.01 <= overestimation_quotient <= 1 + 0.01 and query_id not in query_ids_equal_true_est and p in [0,
-                                                                                                                      1]:
+            if 1 - 0.01 <= overestimation_quotient <= 1 + 0.01 and query_id not in query_ids_equal_true_est and p == 1:
                 # if the l0 or l1 norm is equal, probably all other norms will also be equal TODO: l0 could match but other could differ?
-                print("true end estimated norms match for query", query_id)
+                print("true and estimated norms match for query", query_id)
                 query_ids_equal_true_est.add(query_id)
             elif overestimation_quotient < 1 - 0.001 and check_for_underestimation:
 
-                print("overestimation for p=" + str(p) + ":   " + str(overestimation_quotient))
+                print(f"Underestimation on {query_id} for p={str(p)}: {str(overestimation_quotient)}")
                 print("true:  ", true_norm)
                 print("estimated: ", estimated_norm)
                 print("loose estimate ", estimated_norm_looser_bounds)
-                print("difference: ", diff)
+                print("difference est to loose est: ", diff)
                 print("")
                 if p == 1:
                     print(query_id, "<-------")

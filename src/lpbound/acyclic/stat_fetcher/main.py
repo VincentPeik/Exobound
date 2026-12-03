@@ -25,7 +25,6 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     """
     Fetch statistics for a given query.
     """
-
     # handle groupby queries
     if "*" in query:  # convert the * to COUNT(*)
         if "COUNT(*)" not in query and "count(*)" not in query:
@@ -46,17 +45,19 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     # adding "fake" join columns for all columns to compute norms for. That way they get individual LP variables and specific statistics fetched for them
     if columns_to_compute_norms_for:
         for pair in columns_to_compute_norms_for:
-            # needs upper case column names here (probably?)
+            # needs upper case column names here
             alias = pair[0]
             column = pair[1].upper()
             var_to_compute_norms_for = (alias, column)
-            new_fake_pool_id = max(jg.join_pool_map.values()) + 1
+
             if var_to_compute_norms_for in jg.join_pool_map:
-                # already a join column -> reuse it
+                # already a join column -> reuse the join pool
                 cur_pool_id = jg.join_pool_map[var_to_compute_norms_for]
                 assert output_dict_columns_to_compute_norms_for_to_join_pool is not None
                 output_dict_columns_to_compute_norms_for_to_join_pool[pair] = cur_pool_id
                 continue
+
+            new_fake_pool_id = max(jg.join_pool_map.values()) + 1
             jg.join_pool_map[var_to_compute_norms_for] = new_fake_pool_id
             jg.join_pool_alias_map[alias].append(new_fake_pool_id)
             jg.vertices[alias].join_columns.add(column)
@@ -81,14 +82,14 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     if jg.is_groupby:  # and include_stats_conditioned_on_gby: # TODO test some more here
         domain_size_statistics = fetch_groupby_domain_sizes(con, jg, condition_on_single_gby_columns, injected_norms)
 
-        manually_add_domain_sizes = True  # TODO
+        manually_add_domain_sizes = False  # TODO currently disabled. This section needs to be double checked
         # TODO check if here is the best place, maybe move to the fetch_groupby_domain_sizes function
         # using l1 norm as an upper bound on domain_size
         if injected_norms and manually_add_domain_sizes:
             lowest_l1_per_table = {}
             for (table, column) in injected_norms.keys():
                 if any([table_alias == table for (table_alias, _) in domain_size_statistics.keys()]):
-                    l0_upper_bound = int(injected_norms[(table, column)][0])
+                    l0_upper_bound = int(injected_norms[(table, column)][1])
                     if table in lowest_l1_per_table:
                         lowest_l1_per_table[table] = min(lowest_l1_per_table[table], l0_upper_bound)
                     else:
