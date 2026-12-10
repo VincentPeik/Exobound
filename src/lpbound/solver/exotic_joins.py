@@ -49,16 +49,15 @@ def estimate_duckdb_explain_json(json_dict: dict, config: LpBoundConfig,
         right_map_stub_col_to_real_col_name = {}
         if _subtree_contains_join(left_child_node):
             left_table, left_join_column, left_norms_to_inject, left_map_stub_col_to_real_col_name = handle_subtree_join(
-                "0", left_join_column, left_child_node, schema_data, columns_to_compute_norms_for)
+                "0", left_join_column, left_child_node, schema_data, columns_to_compute_norms_for, config)
             norms_to_inject.update(left_norms_to_inject)
-            left_predicate_str = ""
             left_predicate_str = ""
         else:
             left_table, left_predicate_str = _find_base_table_in_duckdb_explain(left_child_node)
 
         if _subtree_contains_join(right_child_node):
             right_table, right_join_column, right_norms_to_inject, right_map_stub_col_to_real_col_name = handle_subtree_join(
-                "1", right_join_column, right_child_node, schema_data, columns_to_compute_norms_for)
+                "1", right_join_column, right_child_node, schema_data, columns_to_compute_norms_for, config)
             norms_to_inject.update(right_norms_to_inject)
             right_predicate_str = ""
         else:
@@ -92,7 +91,7 @@ def estimate_duckdb_explain_json(json_dict: dict, config: LpBoundConfig,
     # raise Exception("Did not find a COMPARISON_JOIN node") # TODO maybe some handling for queries without joins?
 
 
-def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data, columns_to_compute_norms_for):
+def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data, columns_to_compute_norms_for, config):
     """"""
     source_table_of_join_column = _find_source_table_name_to_column(join_column, cur_node, schema_data)
     assert source_table_of_join_column is not None
@@ -102,7 +101,7 @@ def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data, c
 
     # recursively estimate the subtree's norms:
     p_norms = estimate_duckdb_explain_json(cur_node, config, subtree_columns_to_compute_norms_for)
-
+    assert p_norms
     # estimate_duckdb_explain_json() always takes in columns_to_compute_norms_for as original table/column names.
     # However, for estimating subqueries, we need to inject the norms for stub_table_0/1, because we treat the entire subtree as one CTE/subquery (called stub_table_0/1)
     # Similarly, we rename the columns to stub_attribute_0/1/2/...
@@ -122,7 +121,6 @@ def handle_subtree_join(stub_id: str, join_column: str, cur_node, schema_data, c
         if real_column_name.lower() == join_column:
             assert output_join_column_name is None
             output_join_column_name = stub_col_name
-
         new_mapping_stub_col_to_real_col_name[stub_table_name, stub_col_name] = (source_table_of_column,
                                                                                  real_column_name)
         norms_to_inject[stub_table_name, stub_col_name] = norms
@@ -139,6 +137,8 @@ def _extract_join_columns(cur_node) -> tuple[str, str]:
     assert (not isinstance(join_condition, list) and
             not " and " in join_condition.lower()), "Not supporting multiple join predicates, rn"
     assert "=" in join_condition, "Only supporting equality join predicates"  # TODO also catch >= and <=
+    # assert ">=" not in join_condition # TODO could be fine to not check, idk. probably doesn't come up much. Not in my recreated benchmarks at least
+    # assert "<=" not in join_condition
     # fixing the join condition. It often contains numbers (column indices) on one side, e.g. "#0", instead of column names.
     # This references the i-th column from that side.Often/always(?) there are projections on those tables, and we can take the i-th column from there.
     join_condition = join_condition.strip()
@@ -304,8 +304,10 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
             # TODO need to make sure that when injecting norms, both table_alias and column_name are in full UPPER case
         case "LEFT":
             args["left_join_column"] = left_join_column
+            args["right_join_column"] = right_join_column
             return left_outer_join_estimation(**args)
         case "RIGHT":
+            args["left_join_column"] = left_join_column
             args["right_join_column"] = right_join_column
             return right_outer_join_estimation(**args)
         case "FULL":
@@ -464,7 +466,7 @@ def right_anti_join_estimation(query, left_table_alias, right_table_alias,
 
 def left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                columns_to_compute_norms_for: list[AliasColPair], config, injected_norms,
-                               left_join_column):
+                               left_join_column, right_join_column):
     columns_to_compute_norms_for_to_join_pool = {}
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(query, config,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
@@ -472,18 +474,28 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                                         injected_norms=injected_norms,
                                                                         use_prefix_trick=True)
 
-    statistics_no_prefix_trick, domain_size_statistics_no_prefix_trick, _ = fetch_statistics_for_query(query, config,
-                                                                                                       columns_to_compute_norms_for=columns_to_compute_norms_for,
-                                                                                                       output_dict_columns_to_compute_norms_for_to_join_pool={},
-                                                                                                       injected_norms=injected_norms,
-                                                                                                       use_prefix_trick=False)
+    statistics_no_prefix_trick, _, _ = fetch_statistics_for_query(query, config,
+                                                                  columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                  output_dict_columns_to_compute_norms_for_to_join_pool={},
+                                                                  injected_norms=injected_norms, use_prefix_trick=False)
+    # TODO use domain_size stats later on?
+    statistics_smaller_prefix_trick, _, _ = fetch_statistics_for_query(query, config,
+                                                                       columns_to_compute_norms_for=columns_to_compute_norms_for,
+                                                                       output_dict_columns_to_compute_norms_for_to_join_pool={},
+                                                                       injected_norms=injected_norms,
+                                                                       use_prefix_trick=True,
+                                                                       reduce_prefix_size_by_one_block=True)
 
     _, inner_join_p_norms = lpbound_solver.run_solver(jg, statistics, domain_size_statistics, "base",
                                                       compute_p_norms=True,
                                                       columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
                                                       )
-
-    left_over_p_norms = calculate_left_over_norms(statistics, statistics_no_prefix_trick)
+    print("join column", left_join_column)
+    print("stats prefix", statistics)
+    print("stats smaller prefix", statistics_smaller_prefix_trick)
+    print("stats no prefix", statistics_no_prefix_trick)
+    # TODO: what happens if the outer join is on a higher level and cannot cut anything with the prefix trick -> will just get used as an inner join estimation... which runs into the same "cutting degree sequence poorly" problem again
+    left_over_p_norms = calculate_left_over_norms(statistics_smaller_prefix_trick, statistics_no_prefix_trick)
 
     # the inner join estimation outputs the minimum l0 between left and right side. However, for a left outer join no degrees are cut
     # so the l0 norm stays the same... This wouldn't be a problem if the prefix trick would get an exact l0 norm, but it is just an approximation
@@ -491,11 +503,12 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
     left_key = (left_table_alias, left_join_column)
     # overwriting the computed l0 norms with the prefix trimmed l0 norm
     if left_key in inner_join_p_norms:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
-        inner_join_p_norms[left_key][0] = l0_left_side
+        inner_join_p_norms[left_key][
+            0] = l0_left_side  # TODO Could skip this part now as the problem got solved via using a smaller prefix. However, this way it should be a better bound.
 
     output_statistics = {}
     for table_to_compute_for, column_to_compute in columns_to_compute_norms_for:
-        if table_to_compute_for == right_table_alias:
+        if table_to_compute_for == right_table_alias and not column_to_compute == right_join_column:
             # return only the results of the inner norms, as null values don't propagate
             for table_key, column_key in inner_join_p_norms.keys():
                 if table_key == table_to_compute_for and column_key == column_to_compute.upper():
@@ -504,23 +517,26 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
 
         else:
             # left table -> need to add the inner norms and the norms of the remaining tuples
+            # or join column from the right side
             for table_key, column_key in inner_join_p_norms.keys():
                 if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
                     new_col_key = column_to_compute.upper()
                     cur_inner_norms = inner_join_p_norms[(table_key, column_key)]
                     cur_outer_norms = left_over_p_norms[(table_key, new_col_key)]
-                    summed_norms_dict = [cur_inner_norms[p] + cur_outer_norms[p] for p in range(len(cur_inner_norms))]
-                    output_statistics[(table_key, new_col_key)] = summed_norms_dict
+                    summed_norms_list = [cur_inner_norms[p] + cur_outer_norms[p] for p in range(len(cur_inner_norms))]
+                    output_statistics[(table_key, new_col_key)] = summed_norms_list
     return output_statistics
 
 
 def right_outer_join_estimation(query, left_table_alias, right_table_alias,
                                 columns_to_compute_norms_for: list[AliasColPair], config, injected_norms,
+                                left_join_column,
                                 right_join_column):
     # switching left and right sides and then estimate as a left outer join
     return left_outer_join_estimation(query, left_table_alias=right_table_alias, right_table_alias=left_table_alias,
                                       columns_to_compute_norms_for=columns_to_compute_norms_for, config=config,
-                                      injected_norms=injected_norms, left_join_column=right_join_column)
+                                      injected_norms=injected_norms, left_join_column=right_join_column,
+                                      right_join_column=left_join_column)
 
 
 def full_outer_join_estimation(query, left_table_alias, right_table_alias,
@@ -539,11 +555,11 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     if l0_left_side > l0_right_side:
         output_statistics = left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                        columns_to_compute_norms_for,
-                                                       config, injected_norms, left_join_column)
+                                                       config, injected_norms, left_join_column, right_join_column)
     else:
         output_statistics = right_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                         columns_to_compute_norms_for,
-                                                        config, injected_norms, right_join_column)
+                                                        config, injected_norms, left_join_column, right_join_column)
 
     # Overwriting l0 norms of the join columns. For those the assumption that as many distinct values join as possible does not hold.
     # The highest l0 norm for the join column gets produced when no values join. Then the l0 is l0_left + l0_right
@@ -682,7 +698,8 @@ where d_date between '2002-2-01' and
 def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI", depth=1) -> \
         list[str] | list[tuple[str, list[str]]]:
     """finds all such joins that build leaves of the tree. I.e. joins of that type that operate only on base tables.
-    :returns a list of all SQL statements representing those joins"""
+    :returns a list of all SQL statements representing those joins
+    the join_order field is filled with [top join, bottom join] (if depth is 2)"""
     # skipping projections, aggregates, etc.
     while len(cur_node['children']) == 1 and cur_node['name'] in explain_nodes_to_skip:
         cur_node = cur_node['children'][0]
@@ -1034,7 +1051,9 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
             json_dict = json.loads(cur_line)
             query_id = int(json_dict["id"])
             query_sql = json_dict["query"]
-            if specific_join_order_to_use and json_dict["join_list"] != specific_join_order_to_use:
+            if (specific_join_order_to_use and "join_list" in json_dict and
+                    json_dict["join_list"] != specific_join_order_to_use
+                    and not specific_join_order_to_use == ["ANY_2"]):
                 continue
         else:
             query_id = cur_query_id
@@ -1195,8 +1214,19 @@ def manually_test_query(query):
     print(card_est)
 
 
-if __name__ == "__main__":
+def test_tpcds():
+    benchmark = "tpcds"
+    estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=False,
+                                           rebuild_stats=True)
+    assert estimated_queries
+    accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
+                                                        test_type="exotic_joins", stop_plotting_early=True,
+                                                        stop_plotting_after=-1, plot_title="TPCDS")
 
+
+if __name__ == "__main__":
+    # test_tpcds()
+    # exit()
     # manually_test_query(query_semi_15_exact)
     # exit()
     config = LpBoundConfig(
@@ -1218,22 +1248,25 @@ if __name__ == "__main__":
     # TODO test base SQLStorm-TPC-DS benchmark
 
     if benchmark_est:
-        join_types = [  # "SEMI",
-            # "RIGHT_SEMI",
+        join_types = [
+            "SEMI",
+            "RIGHT_SEMI",
             # "ANTI", "RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
-            # "LEFT",
-            # "RIGHT",
-            # "FULL"
-            "ANY_2"
+            "LEFT",
+            "RIGHT",
+            "FULL"
         ]
+        use_ANY_2 = True
+        if use_ANY_2:
+            join_types = ["ANY_2"]
         for join_type in join_types:
             print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
 
             rebuild_stats = True
-            if len(join_types) == 1:
-                rebuild_stats = False
+            # if len(join_types) == 1:
+            #    rebuild_stats = False
 
             group_specific_join_orderings = True
             if group_specific_join_orderings:
@@ -1244,11 +1277,15 @@ if __name__ == "__main__":
                                   ]
                 all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
                 all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
-                # all_join_orderings = [["FULL", "RIGHT"]]
+                # all_join_orderings = [["FULL", "FULL"]]
+                # for other_type in all_join_types:
+            #     all_join_orderings.remove(["INNER", other_type])
             else:
-                all_join_orderings = [join_type]
+                all_join_orderings = [[join_type]]
 
             use_base_schema = True if join_type == "ANY_2" else False
+            if use_base_schema:
+                rebuild_stats = False
             # TODO write an estimate benchmark function that just measures l1?
             for join_order in all_join_orderings:
                 print("current join order", join_order)
@@ -1259,9 +1296,16 @@ if __name__ == "__main__":
                 if not estimated_queries:
                     continue
                 plot_title = " + ".join(join_order) + " Joins"
-                accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
-                                                                    test_type="exotic_joins", stop_plotting_early=True,
-                                                                    stop_after=-1, plot_title=plot_title)
+                # TODO could be nice to store results separately so I can push all to the repository...
+                try:
+                    accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
+                                                                        test_type="exotic_joins",
+                                                                        stop_plotting_early=True,
+                                                                        stop_plotting_after=-1, plot_title=plot_title)
+                except Exception as e:
+                    print(e)
+                    print(type(e))
+                    continue
 
         exit()
 

@@ -113,7 +113,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     args_single_gby_cond["condition_on_single_gby_columns"] = False
     # TODO integrate somehow...
 
-    method_to_arguments = {
+    method_to_arguments = { # TODO update with parameter so everything isn't executed 4x times each time?
         "og_lp_bound": args_og_lp_bound,
         "compute_p_norms": args_compute_p_norms,
         "fast_compute": args_fast_compute,
@@ -401,7 +401,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
 
 
 def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic",
-                                       stop_plotting_early=True, stop_after=10, plot_title=None):
+                                       stop_plotting_early=True, stop_plotting_after=10, plot_title=None):
     """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
@@ -518,14 +518,14 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     plt.ylabel("overestimation quotient (log-scale)")
     plt.legend()
     if plot_title:
-        count_plotted_queries = max(row_numbers) - count_skipped_rows
+        count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
         plot_title += f" ({count_plotted_queries} Queries)"
         plt.title(plot_title)
     plt.tight_layout()
     plt.show()
 
     for i in row_numbers:
-        if stop_plotting_early and i >= stop_after:
+        if stop_plotting_early and i >= stop_plotting_after:
             # don't plot each column's norms individually if there are too many
             return
 
@@ -889,13 +889,12 @@ def bring_sql_into_format(full_query, schema_data):
 
     # converting group by variables into select distinct statements
     # handling individually in case only one of the two has distinct
-    if "distinct" not in main_query.lower() and "group" in main_query.lower():
-        main_query_ast.find(exp.Select).set("distinct", exp.Distinct())
-
-        main_query_ast.args.pop("group", None)
-    else:
-        # TODO also not ideal. Looks like it gets converted back later by some qualify() call or similar
-        main_query_ast.find(exp.Select).set("expressions", [exp.Star()])
+    if "distinct" not in main_query.lower():
+        if "group" in main_query.lower():
+            main_query_ast.find(exp.Select).set("distinct", exp.Distinct())
+            main_query_ast.args.pop("group", None)
+        else:
+            main_query_ast.find(exp.Select).set("expressions", [exp.Star()])
 
     for select_node in subquery_ast.find_all(exp.Select):
         if "distinct" not in select_node.sql().lower() and "group" in select_node.sql().lower():
@@ -1110,7 +1109,7 @@ if __name__ == "__main__":
     if re_write_subqueries:
         write_subqueries_to_file([1])
 
-    run_tpcds_full_query_estimation = True
+    run_tpcds_full_query_estimation = False
     if run_tpcds_full_query_estimation:
         schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/tpcds_schema.json"
         with open(schema_path, "r") as fd:
@@ -1123,7 +1122,10 @@ if __name__ == "__main__":
             "Estimate no gby": {"include_stats_conditioned_on_gby": False, "condition_on_single_gby_columns": False}
         }
 
-        query_ids_to_process = ["1", "1-2xCTE-dep", "30", "34"]  # "4", "11", "24a", "29a" all take a long time
+        query_ids_to_process = ["1",
+                                "1-2xCTE-dep",
+                                "30", "34"
+                                ]  # "4", "11", "24a", "29a" all take a long time
         true_cardinalities = {"1": 49933, "30": 636, "34": 353, "1-2xCTE": 49933, "1-2xCTE-dep": 34832, "24a": 2,
                               "39a": 45000, "46": 10240, "47": 661716377, "57": 3467601}
         result_dict = {
