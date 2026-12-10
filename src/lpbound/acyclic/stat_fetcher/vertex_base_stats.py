@@ -34,7 +34,7 @@ def _produce_base_norms_sql(vertex: Vertex, join_column: str, prefix_value: int,
 def fetch_base_norms(
         con: DuckDBPyConnection, join_graph: JoinGraph, statistics: dict[tuple[str, str, str], list[float]], max_p: int,
         injected_norms: dict[tuple[str, str], list[float]] | None = None, condition_on_group_by_vars: bool = False,
-        condition_on_single_gby_columns: bool = False, use_prefix_trick=True) -> \
+        condition_on_single_gby_columns: bool = False, use_prefix_trick=True, reduce_prefix_size_by_one_block=False) -> \
         dict[tuple[str, str, str], list[float]]:
     """
     Fetch base norms for all join columns.
@@ -66,6 +66,17 @@ def fetch_base_norms(
                 pool_id = join_graph.join_pool_map[(v.alias, join_column)]
                 if use_prefix_trick:
                     prefix_value = join_graph.join_pool_domain_size[pool_id]
+
+                    if reduce_prefix_size_by_one_block:
+                        # As the prefix lengths are multiples of 2, dividing the prefix size by 2 will put it into the next smallest block/size.
+                        # the prefix interval borders should be like [4, 8[, i.e. the power of 2 is still included in the previous interval
+                        # Problem with e.g. 5: it is in the block ]4,8], gets halved to 2.5,rounded down to 2
+                        # and then it is in the block ]1,2] and skipped the block ]2,4].
+                        # We add +1 to the old prefix_value to fix these rounding errors.
+                        # If the number is even -> no difference in outcome. Upper bound is always even, so no out of bounds problem there
+                        # If it is on the lower border it fixes the problem. # TODO reduce comment length drastically here...
+                        prefix_value = (prefix_value + 1) // 2
+
                 else:
                     # use the base table's domain size for the prefix trick, i.e. nothing gets cut == no trick used
                     sql = join_pool_statistics.produce_domain_size_sql(v, join_column, join_graph.is_groupby)

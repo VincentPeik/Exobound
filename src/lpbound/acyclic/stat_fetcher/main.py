@@ -17,10 +17,11 @@ from lpbound.utils.types import DomainSizeStats, Stats, AliasColPair
 def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                                injected_norms: dict[tuple[str, str], list[float]] | None = None,
                                columns_to_compute_norms_for: list[AliasColPair] | None = None,
-                               output_dict_columns_to_compute_norms_for_to_join_pool: dict[AliasColPair, int] | None = None,
+                               output_dict_columns_to_compute_norms_for_to_join_pool: dict[
+                                                                                          AliasColPair, int] | None = None,
                                include_stats_conditioned_on_gby: bool = False,
                                condition_on_single_gby_columns: bool = False,
-                               use_prefix_trick=True) -> tuple[
+                               use_prefix_trick=True, reduce_prefix_size_by_one_block=False) -> tuple[
     Stats, DomainSizeStats, JoinGraph]:
     """
     Fetch statistics for a given query.
@@ -66,7 +67,8 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
             output_dict_columns_to_compute_norms_for_to_join_pool[pair] = new_fake_pool_id
 
     # Use the standalone fetch_statistics function
-    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, use_prefix_trick=use_prefix_trick)
+    statistics = _fetch_statistics(con, jg, config.p_max, injected_norms, use_prefix_trick=use_prefix_trick,
+                                   reduce_prefix_size_by_one_block=reduce_prefix_size_by_one_block)
 
     if include_stats_conditioned_on_gby and not injected_norms:
         # TODO if injected norms are present -> stub tables -> don't need/have these added statistics? TODO Though if there are other joined tables for those it still makes sense
@@ -74,7 +76,8 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
         statistics_conditioned_on_group_by_columns = _fetch_statistics(con, jg, config.p_max, injected_norms,
                                                                        condition_on_group_by_vars=True,
                                                                        condition_on_single_gby_columns=condition_on_single_gby_columns,
-                                                                       use_prefix_trick=use_prefix_trick)
+                                                                       use_prefix_trick=use_prefix_trick,
+                                                                       reduce_prefix_size_by_one_block=reduce_prefix_size_by_one_block)
         statistics.update(statistics_conditioned_on_group_by_columns)
 
     domain_size_statistics: DomainSizeStats = {}
@@ -95,10 +98,10 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
                     else:
                         lowest_l1_per_table[table] = l0_upper_bound
                     # TODO also check if the min of l0s/l1s is the correct thing for domain size? Like it should for the groupby_column
-
+                    # TODO double check here, too...
             for table, domain_size in lowest_l1_per_table.items():
                 domain_size_statistics[
-                    table, "*"] = domain_size
+                    table, "*"] = domain_size  # TODO probably doesn't help much as it is just reinjecting l1?
                 # TODO probably get different sets for each possible conditioning?
 
     # print("----> domain_size_statistics: ", domain_size_statistics)
@@ -109,17 +112,10 @@ def fetch_statistics_for_query(query: str, config: LpBoundConfig,
     return statistics, domain_size_statistics, jg
 
 
-def fetch_statistics_for_query_conditioned_on_gby(join_graph: JoinGraph, config: LpBoundConfig,
-                                                  injected_norms: dict[tuple[str, str], list[float]] | None = None,
-                                                  condition_on_single_gby_columns: bool = False) -> \
-        dict[tuple[str, str, str], list[float]]:
-    pass #TODO check what I wanted to do with this function/delete it
-
-
 def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int,
                       injected_norms: dict[tuple[str, str], list[float]] | None = None,
                       condition_on_group_by_vars: bool = False, condition_on_single_gby_columns: bool = False,
-                      use_prefix_trick=True) -> dict[
+                      use_prefix_trick=True, reduce_prefix_size_by_one_block=False) -> dict[
     tuple[str, str, str], list[float]]:
     """
     Main function to fetch all statistics for a join graph.
@@ -145,6 +141,6 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
     statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms,
                                   condition_on_group_by_vars=condition_on_group_by_vars,
                                   condition_on_single_gby_columns=condition_on_single_gby_columns,
-                                  use_prefix_trick=use_prefix_trick)
+                                  use_prefix_trick=use_prefix_trick, reduce_prefix_size_by_one_block=reduce_prefix_size_by_one_block)
     # print(statistics)
     return statistics
