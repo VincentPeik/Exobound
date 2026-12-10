@@ -509,7 +509,8 @@
             "SR_CUSTOMER_SK",
             "SR_STORE_SK",
             "SR_ITEM_SK",
-            "SR_TICKET_NUMBER"
+            "SR_TICKET_NUMBER",
+            "SR_REASON_SK"
         ],
         "DATE_DIM": [
             "D_DATE_SK",
@@ -529,14 +530,22 @@
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN"
+            "C_LOGIN",
+            "C_CURRENT_CDEMO_SK",
+            "C_FIRST_SALES_DATE_SK",
+            "C_CURRENT_HDEMO_SK",
+            "C_FIRST_SHIPTO_DATE_SK",
+            "C_LAST_REVIEW_DATE_SK",
+            "C_BIRTH_DAY"
         ],
         "STORE": [
             "S_STORE_SK",
             "S_ZIP",
             "S_STORE_NAME",
             "S_STATE",
-            "S_COMPANY_NAME"
+            "S_COMPANY_NAME",
+            "S_STREET_NAME",
+            "S_COMPANY_ID"
         ],
         "STUB_TABLE_0": [
             "STUB_ATTRIBUTE_0",
@@ -549,7 +558,9 @@
         "CUSTOMER_ADDRESS": [
             "CA_ADDRESS_SK",
             "CA_ZIP",
-            "CA_STATE"
+            "CA_STATE",
+            "CA_ADDRESS_ID",
+            "CA_STREET_NAME"
         ],
         "STORE_SALES": [
             "SS_ITEM_SK",
@@ -576,7 +587,8 @@
             "WR_ITEM_SK"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
-            "HD_DEMO_SK"
+            "HD_DEMO_SK",
+            "HD_INCOME_BAND_SK"
         ],
         "INVENTORY": [
             "INV_DATE_SK",
@@ -590,7 +602,13 @@
         "CATALOG_SALES": [
             "CS_CALL_CENTER_SK",
             "CS_SOLD_DATE_SK",
-            "CS_ITEM_SK"
+            "CS_ITEM_SK",
+            "CS_SHIP_CUSTOMER_SK",
+            "CS_BILL_CUSTOMER_SK",
+            "CS_PROMO_SK",
+            "CS_WAREHOUSE_SK",
+            "CS_ORDER_NUMBER",
+            "CS_BILL_CDEMO_SK"
         ],
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
@@ -603,34 +621,135 @@
             "WS_SHIP_MODE_SK",
             "WS_EXT_SALES_PRICE",
             "WS_ITEM_SK",
-            "WS_SOLD_DATE_SK"
+            "WS_SOLD_DATE_SK",
+            "WS_BILL_CUSTOMER_SK",
+            "WS_SHIP_CUSTOMER_SK",
+            "WS_PROMO_SK",
+            "WS_WEB_SITE_SK",
+            "WS_WAREHOUSE_SK",
+            "WS_ORDER_NUMBER",
+            "WS_BILL_CDEMO_SK",
+            "WS_BILL_ADDR_SK",
+            "WS_SHIP_CDEMO_SK",
+            "WS_WEB_PAGE_SK",
+            "WS_SHIP_ADDR_SK",
+            "WS_SHIP_DATE_SK"
         ],
         "CATALOG_RETURNS": [
-            "CR_ITEM_SK"
+            "CR_ITEM_SK",
+            "CR_RETURNED_DATE_SK",
+            "CR_RETURNING_CUSTOMER_SK",
+            "CR_ORDER_NUMBER"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_DEMO_SK"
+        ],
+        "PROMOTION": [
+            "P_PROMO_SK",
+            "P_ITEM_SK"
+        ],
+        "INCOME_BAND": [
+            "IB_INCOME_BAND_SK"
+        ],
+        "WEB_SITE": [
+            "WEB_SITE_SK"
+        ],
+        "REASON": [
+            "R_REASON_SK"
+        ],
+        "WEB_PAGE": [
+            "WP_WEB_PAGE_SK",
+            "WP_CUSTOMER_SK"
         ]
     },
     "equality_predicate_variables": {
         "DATE_DIM": [
             "D_YEAR",
-            "D_MOY"
+            "D_MOY",
+            "D_MONTH_SEQ"
         ],
         "STORE": [
             "S_STATE",
             "s_market_id",
             "S_MARKET_ID",
-            "S_COUNTY"
+            "S_COUNTY",
+            "S_CITY"
         ],
         "ITEM": [
-            "I_COLOR"
+            "I_COLOR",
+            "I_CATEGORY",
+            "I_BRAND"
         ],
         "CUSTOMER_ADDRESS": [
-            "CA_STATE"
+            "CA_STATE",
+            "CA_CITY",
+            "CA_COUNTRY"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_BUY_POTENTIAL"
         ],
         "SHIP_MODE": [
-            "SM_TYPE"
+            "SM_TYPE",
+            "SM_CARRIER"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_MARITAL_STATUS",
+            "CD_GENDER",
+            "CD_EDUCATION_STATUS",
+            "CD_CREDIT_RATING"
+        ],
+        "CUSTOMER": [
+            "C_BIRTH_COUNTRY",
+            "C_PREFERRED_CUST_FLAG",
+            "C_BIRTH_MONTH"
+        ],
+        "CALL_CENTER": [
+            "CC_STATE"
+        ],
+        "CASE WHEN ((CUSTOMER_DEMOGRAPHICS": [
+            "CD_PURCHASE_ESTIMATE > 1000)) THEN ('HIGH VALUE') WHEN (((CUSTOMER_DEMOGRAPHICS.CD_PURCHASE_ESTIMATE >= 500) AND (CUSTOMER_DEMOGRAPHICS.CD_PURCHASE_ESTIMATE <= 1000))) THEN ('MEDIUM VALUE') ELSE 'LOW VALUE' END",
+            "CD_PURCHASE_ESTIMATE > 1000)) THEN ('HIGH') WHEN ((CUSTOMER_DEMOGRAPHICS.CD_PURCHASE_ESTIMATE > 500)) THEN ('MEDIUM') ELSE 'LOW' END",
+            "CD_MARITAL_STATUS IS NULL)) THEN ('UNKNOWN') ELSE CUSTOMER_DEMOGRAPHICS.CD_MARITAL_STATUS END"
+        ],
+        "UPPER(CUSTOMER_ADDRESS": [
+            "CA_STATE)"
+        ],
+        "CASE WHEN ((LENGTH(CUSTOMER_ADDRESS": [
+            "CA_STREET_NAME) > 30)) THEN ('LONG') ELSE 'SHORT' END"
+        ],
+        "CASE WHEN ((CUSTOMER": [
+            "C_BIRTH_YEAR > 1984)) THEN ('MINOR') WHEN (((CUSTOMER.C_BIRTH_YEAR <= 1984) AND (CUSTOMER.C_BIRTH_YEAR >= 1937))) THEN ('ADULT') ELSE 'SENIOR' END"
+        ],
+        "LOWER(CUSTOMER_ADDRESS": [
+            "CA_COUNTRY)"
+        ],
+        "UPPER(CUSTOMER_DEMOGRAPHICS": [
+            "CD_GENDER)"
+        ],
+        "LOWER(CUSTOMER_DEMOGRAPHICS": [
+            "CD_MARITAL_STATUS)",
+            "CD_GENDER)"
+        ],
+        "CONCAT(UPPER(LEFT(CUSTOMER_ADDRESS": [
+            "CA_STATE, 1)), LOWER(SUBSTRING(CUSTOMER_ADDRESS.CA_STATE, 2)))"
+        ],
+        "CASE WHEN ((LENGTH(CUSTOMER": [
+            "C_EMAIL_ADDRESS) > 40)) THEN ('LONG') ELSE 'SHORT' END"
+        ],
+        "UPPER(TRIM(CUSTOMER_ADDRESS": [
+            "CA_STATE))"
+        ],
+        "SUBSTRING(CUSTOMER_ADDRESS": [
+            "CA_ZIP, 1, 5)"
+        ],
+        "WAREHOUSE": [
+            "W_STATE"
+        ],
+        "WEB_SITE": [
+            "WEB_COUNTRY"
+        ],
+        "PROMOTION": [
+            "P_DISCOUNT_ACTIVE"
         ]
     },
     "groupby_variables": {
@@ -902,10 +1021,109 @@
     "range_predicate_variables": {
         "WEB_SALES": [
             "WS_SOLD_DATE_SK",
-            "WS_ITEM_SK"
+            "WS_ITEM_SK",
+            "WS_SALES_PRICE",
+            "WS_EXT_SALES_PRICE",
+            "WS_NET_PROFIT",
+            "WS_SHIP_DATE_SK",
+            "WS_NET_PAID",
+            "WS_EXT_DISCOUNT_AMT",
+            "WS_BILL_CUSTOMER_SK"
         ],
         "DATE_DIM": [
-            "D_DATE_SK"
+            "D_DATE_SK",
+            "D_YEAR",
+            "D_MONTH_SEQ",
+            "D_MOY",
+            "D_DOW"
+        ],
+        "STORE_SALES": [
+            "SS_SOLD_DATE_SK",
+            "SS_SALES_PRICE",
+            "SS_QUANTITY"
+        ],
+        "CUSTOMER": [
+            "C_BIRTH_YEAR",
+            "C_BIRTH_MONTH",
+            "C_CUSTOMER_SK",
+            "C_CURRENT_CDEMO_SK"
+        ],
+        "INVENTORY": [
+            "INV_DATE_SK",
+            "INV_QUANTITY_ON_HAND"
+        ],
+        "CUSTOMER_DEMOGRAPHICS": [
+            "CD_DEP_COUNT",
+            "CD_PURCHASE_ESTIMATE",
+            "CD_EDUCATION_STATUS",
+            "CD_DEMO_SK"
+        ],
+        "ITEM": [
+            "I_CURRENT_PRICE",
+            "I_BRAND"
+        ],
+        "INCOME_BAND": [
+            "IB_UPPER_BOUND",
+            "IB_LOWER_BOUND"
+        ],
+        "STORE_RETURNS": [
+            "SR_RETURN_QUANTITY",
+            "SR_RETURNED_DATE_SK"
+        ],
+        "WEB_RETURNS": [
+            "WR_RETURN_AMT",
+            "WR_RETURNED_DATE_SK"
+        ],
+        "COALESCE(HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_INCOME_BAND_SK, 0)"
+        ],
+        "COALESCE(CUSTOMER_DEMOGRAPHICS": [
+            "CD_DEP_COUNT, 0)",
+            "CD_PURCHASE_ESTIMATE, 0)"
+        ],
+        "LENGTH(CONCAT(CUSTOMER": [
+            "C_FIRST_NAME, ' ', CUSTOMER.C_LAST_NAME))"
+        ],
+        "LENGTH(CUSTOMER_ADDRESS": [
+            "CA_STREET_NAME)",
+            "CA_COUNTRY)"
+        ],
+        "CUSTOMER_ADDRESS": [
+            "CA_ZIP",
+            "CA_COUNTRY",
+            "CA_CITY"
+        ],
+        "LENGTH(CONCAT(CUSTOMER_ADDRESS": [
+            "CA_STREET_NUMBER, ' ', CUSTOMER_ADDRESS.CA_STREET_NAME, ' ', CUSTOMER_ADDRESS.CA_STREET_TYPE, ' ', CUSTOMER_ADDRESS.CA_CITY, ' ', CUSTOMER_ADDRESS.CA_STATE, ' ', CUSTOMER_ADDRESS.CA_ZIP))",
+            "CA_STREET_NUMBER, ' ', CUSTOMER_ADDRESS.CA_STREET_NAME, ' ', CUSTOMER_ADDRESS.CA_STREET_TYPE))",
+            "CA_CITY, ', ', CUSTOMER_ADDRESS.CA_STATE, ', ', CUSTOMER_ADDRESS.CA_COUNTRY))"
+        ],
+        "LENGTH(CUSTOMER": [
+            "C_EMAIL_ADDRESS)"
+        ],
+        "LENGTH(CONCAT(CUSTOMER_DEMOGRAPHICS": [
+            "CD_GENDER, CUSTOMER_DEMOGRAPHICS.CD_MARITAL_STATUS, CUSTOMER_DEMOGRAPHICS.CD_EDUCATION_STATUS))"
+        ],
+        "LENGTH(TRIM(UPPER(COALESCE(CUSTOMER": [
+            "C_EMAIL_ADDRESS, ''))))"
+        ],
+        "CHAR_LENGTH(CUSTOMER_ADDRESS": [
+            "CA_STREET_NAME)"
+        ],
+        "LENGTH(ITEM": [
+            "I_ITEM_DESC)"
+        ],
+        "WAREHOUSE": [
+            "W_WAREHOUSE_ID"
+        ],
+        "SHIP_MODE": [
+            "SM_TYPE"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_VEHICLE_COUNT"
+        ],
+        "CATALOG_RETURNS": [
+            "CR_RETURNED_DATE_SK"
         ]
     },
     "fk_pk_joins_dict": {}

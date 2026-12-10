@@ -599,7 +599,9 @@
     "equality_predicate_variables": {
         "DATE_DIM": [
             "D_YEAR",
-            "D_MOY"
+            "D_MOY",
+            "D_DOW",
+            "D_QOY"
         ],
         "STORE": [
             "S_STATE",
@@ -608,7 +610,9 @@
             "S_COUNTY"
         ],
         "ITEM": [
-            "I_COLOR"
+            "I_COLOR",
+            "I_MANUFACT_ID",
+            "I_MANAGER_ID"
         ],
         "CUSTOMER_ADDRESS": [
             "CA_STATE"
@@ -880,6 +884,18 @@
             ]
         ]
     },
-    "range_predicate_variables": {},
+    "range_predicate_variables": {
+        "DATE_DIM": [
+            "D_MONTH_SEQ",
+            "D_YEAR",
+            "D_DOM"
+        ],
+        "INVENTORY": [
+            "INV_QUANTITY_ON_HAND"
+        ],
+        "HOUSEHOLD_DEMOGRAPHICS": [
+            "HD_VEHICLE_COUNT"
+        ]
+    },
     "fk_pk_joins_dict": {}
 }
