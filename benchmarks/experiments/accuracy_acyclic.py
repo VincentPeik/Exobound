@@ -465,7 +465,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             diff = estimated_norm_looser_bounds - estimated_norm
 
             check_for_underestimation = True  # TODO some temporary thing as well
-            if 1 - 0.01 <= overestimation_quotient <= 1 + 0.01 and query_id not in query_ids_equal_true_est and p == 1:
+            if 1 - 0.0001 <= overestimation_quotient <= 1 + 0.0001 and query_id not in query_ids_equal_true_est and p == 1:
                 # if the l0 or l1 norm is equal, probably all other norms will also be equal TODO: l0 could match but other could differ?
                 print("true and estimated norms match for query", query_id)
                 query_ids_equal_true_est.add(query_id)
@@ -484,6 +484,10 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     print(f"Skipped {count_skipped_rows} queries, because their true cardinality was 0")
     print(f"{len(query_ids_equal_true_est)} queries with true=estimated cardinality: {query_ids_equal_true_est}")
 
+    count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
+    if count_plotted_queries == 0:
+        print("No queries to plot")
+        return
     plt.figure()
     for query_id in overestimation_dict.keys():
         plt.scatter([str(p) for p in p_values], [overestimation_dict[query_id][p] for p in p_values], color="red", )

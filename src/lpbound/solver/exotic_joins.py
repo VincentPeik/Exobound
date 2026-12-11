@@ -298,8 +298,8 @@ def exotic_join_estimator(join_type, left_table, right_table, left_join_column, 
             # convert from the norms themselves being in dict form to list form
             # in this file, norms are always handled as lists (as they are also injected as lists) # TODO change it to that version everywhere maybe
             p_norms_list = {}
-            for key, norms_dict in p_norms.items():
-                p_norms_list[key] = [norms_dict[p] for p in sorted(norms_dict.keys())]
+            for (table_alias, column), norms_dict in p_norms.items():
+                p_norms_list[(table_alias, column.upper())] = [norms_dict[p] for p in sorted(norms_dict.keys())]
             return p_norms_list
             # TODO need to make sure that when injecting norms, both table_alias and column_name are in full UPPER case
         case "LEFT":
@@ -490,12 +490,15 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                       compute_p_norms=True,
                                                       columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
                                                       )
-    print("join column", left_join_column)
-    print("stats prefix", statistics)
-    print("stats smaller prefix", statistics_smaller_prefix_trick)
-    print("stats no prefix", statistics_no_prefix_trick)
-    # TODO: what happens if the outer join is on a higher level and cannot cut anything with the prefix trick -> will just get used as an inner join estimation... which runs into the same "cutting degree sequence poorly" problem again
-    left_over_p_norms = calculate_left_over_norms(statistics_smaller_prefix_trick, statistics_no_prefix_trick)
+
+    left_table_is_CTE = "STUB_TABLE" in left_table_alias
+    if left_table_is_CTE:
+        # using the base table as the left_over_norms, as we cannot apply a prefix trick to distinguish between inner and outer part.
+        left_over_p_norms = {}
+        for (table_key, column_key, cond_key), p_norms in statistics_no_prefix_trick.items():
+            left_over_p_norms[(table_key, column_key)] = p_norms
+    else:
+        left_over_p_norms = calculate_left_over_norms(statistics_smaller_prefix_trick, statistics_no_prefix_trick)
 
     # the inner join estimation outputs the minimum l0 between left and right side. However, for a left outer join no degrees are cut
     # so the l0 norm stays the same... This wouldn't be a problem if the prefix trick would get an exact l0 norm, but it is just an approximation
@@ -503,27 +506,42 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
     left_key = (left_table_alias, left_join_column)
     # overwriting the computed l0 norms with the prefix trimmed l0 norm
     if left_key in inner_join_p_norms:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
-        inner_join_p_norms[left_key][
-            0] = l0_left_side  # TODO Could skip this part now as the problem got solved via using a smaller prefix. However, this way it should be a better bound.
+        # TODO Could skip this part now as the problem got solved via using a smaller prefix. However, this way it should be a better bound.
+        inner_join_p_norms[left_key][0] = l0_left_side
 
     output_statistics = {}
     for table_to_compute_for, column_to_compute in columns_to_compute_norms_for:
-        if table_to_compute_for == right_table_alias and not column_to_compute == right_join_column:
-            # return only the results of the inner norms, as null values don't propagate
-            for table_key, column_key in inner_join_p_norms.keys():
-                if table_key == table_to_compute_for and column_key == column_to_compute.upper():
-                    new_col_key = column_to_compute.upper()
-                    output_statistics[(table_key, new_col_key)] = inner_join_p_norms[(table_key, column_key)]
-
-        else:
-            # left table -> need to add the inner norms and the norms of the remaining tuples
-            # or join column from the right side
+        new_col_key = column_to_compute.upper()
+        #TODO can reverse the if statements with the for loops to make the code a lot more compact here...
+        if column_to_compute == right_join_column or column_to_compute == left_join_column:
+            # need to add the inner norms and the norms of the remaining tuples
             for table_key, column_key in inner_join_p_norms.keys():
                 if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
-                    new_col_key = column_to_compute.upper()
-                    cur_inner_norms = inner_join_p_norms[(table_key, column_key)]
-                    cur_outer_norms = left_over_p_norms[(table_key, new_col_key)]
-                    summed_norms_list = [cur_inner_norms[p] + cur_outer_norms[p] for p in range(len(cur_inner_norms))]
+                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
+                    cur_outer_norms_list = left_over_p_norms[(table_key, new_col_key)]
+                    summed_norms_list = [cur_inner_norms_dict[p] + cur_outer_norms_list[p] for p in
+                                         range(len(cur_inner_norms_dict))]
+                    output_statistics[(table_key, new_col_key)] = summed_norms_list
+        elif table_to_compute_for == right_table_alias:
+            # return only the results of the inner norms, as null values don't propagate
+            for table_key, column_key in inner_join_p_norms.keys():
+                if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
+                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
+                    output_statistics[(table_key, new_col_key)] = [cur_inner_norms_dict[p] for p in
+                                                                   range(len(cur_inner_norms_dict))]
+        else:
+            # left table, but not a join column -> don't have prefix trick information -> add inner join + base table.
+            for table_key, column_key in inner_join_p_norms.keys():
+                if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
+                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
+                    print(statistics_no_prefix_trick)
+                    cond_keys = [cond_key for (table, column, cond_key) in statistics_no_prefix_trick.keys() if
+                                table == table_key and column == new_col_key]
+                    assert len(cond_keys) == 1
+                    cond_key = cond_keys[0]
+                    cur_base_table_norms_list = statistics_no_prefix_trick[(table_key, new_col_key, cond_key)]
+                    summed_norms_list = [cur_inner_norms_dict[p] + cur_base_table_norms_list[p] for p in
+                                         range(len(cur_inner_norms_dict))]
                     output_statistics[(table_key, new_col_key)] = summed_norms_list
     return output_statistics
 
@@ -1127,7 +1145,6 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
 
             # raise e
             continue
-
         for alias_column_pair in sorted(p_norms.keys()):
             # TODO should only have 1 alias_col_pair currently
             # new query identifier combining id and for which var the norms are computed,
@@ -1249,13 +1266,13 @@ if __name__ == "__main__":
 
     if benchmark_est:
         join_types = [
-            "SEMI",
-            "RIGHT_SEMI",
+            # "SEMI",
+            # "RIGHT_SEMI",
             # "ANTI", "RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
-            "LEFT",
+            # "LEFT",
             "RIGHT",
-            "FULL"
+            # "FULL"
         ]
         use_ANY_2 = True
         if use_ANY_2:
@@ -1276,14 +1293,16 @@ if __name__ == "__main__":
                                   "LEFT", "RIGHT", "FULL"
                                   ]
                 all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
-                all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
-                # all_join_orderings = [["FULL", "FULL"]]
+                # all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
+                all_join_orderings = [["INNER", "RIGHT"]]
                 # for other_type in all_join_types:
-            #     all_join_orderings.remove(["INNER", other_type])
+                #    all_join_orderings.remove([other_type, "INNER"])
+                print(all_join_orderings)
             else:
                 all_join_orderings = [[join_type]]
 
-            use_base_schema = True if join_type == "ANY_2" else False
+            # use_base_schema = True if join_type == "ANY_2" else False
+            use_base_schema = True  # Always use the sqlstorm-tpcds base schema to save on rebuilding the stats...
             if use_base_schema:
                 rebuild_stats = False
             # TODO write an estimate benchmark function that just measures l1?
@@ -1303,6 +1322,7 @@ if __name__ == "__main__":
                                                                         stop_plotting_early=True,
                                                                         stop_plotting_after=-1, plot_title=plot_title)
                 except Exception as e:
+                    traceback.print_exc()
                     print(e)
                     print(type(e))
                     continue
