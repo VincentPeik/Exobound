@@ -1297,7 +1297,6 @@ if __name__ == "__main__":
                 all_join_orderings = [["INNER", "RIGHT"]]
                 # for other_type in all_join_types:
                 #    all_join_orderings.remove([other_type, "INNER"])
-                print(all_join_orderings)
             else:
                 all_join_orderings = [[join_type]]
 

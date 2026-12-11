@@ -144,7 +144,7 @@ def run_base_lp_solver(
             ps_to_compute = range(0, 11 + 1)
 
         if is_groupby:
-            groupby_pools = columns_to_compute_norms_for_to_join_pool.values() #TODO assumes all group_by vars get added to compute norms for
+            groupby_pools = columns_to_compute_norms_for_to_join_pool.values()  # TODO assumes all group_by vars get added to compute norms for
             sorted_groupby_pools = sorted(list(set(groupby_pools)))
             combined_gby_var = "_".join([str(pool) for pool in sorted_groupby_pools])  # e.g. 2_3_4
 
@@ -171,7 +171,7 @@ def run_base_lp_solver(
                             table, column = col_to_compute_for
                             key = (table, column.upper())
                             cur_pool_id = join_pool_map[key]
-                            min_l0 = join_pool_domain_size[cur_pool_id] # TODO take min with l1 as well
+                            min_l0 = join_pool_domain_size[cur_pool_id]  # TODO take min with l1 as well
                             p_norms[col_to_compute_for][
                                 p] = min_l0  # TODO: double check if exponent-ing here would be needed
                             continue  # TODO check that it is fine that we are kind of skipping the regular solving and processing part

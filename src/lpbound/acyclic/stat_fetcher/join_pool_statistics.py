@@ -44,10 +44,11 @@ def compute_join_pool_domain_size(
                     print("new")
                 # TODO double check what gby_key should be here? probably only "*" or containing "|"
                 else:
-                    # TODO remove second half again or make nicer for testing without gby conditioned statistics (means no domain_sizes/l0s)
-                    # TODO stats are not a dictionary (anymore?) -> need another way to figure out if to append or not
                     l0 = statistics[(alias, col, gby_key)][0]
-
+                if l0 is None:
+                    print("l0 is None")
+                    print(statistics)
+                    print(injected_norms)
                 num_distinct_values.append(int(l0))
 
     # Also get domain sizes from base tables

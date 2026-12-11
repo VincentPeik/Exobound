@@ -23,6 +23,7 @@ def _produce_predicate_norms_conditions(vertex: Vertex, join_graph: JoinGraph) -
                 f" (pk_relation_name IS NULL AND aggregator_name = 'MCV' AND pred_col_name = '{predicate.col_id}' AND pred_value_id = {predicate.mcv_id}) "
             )
         else:  # NON-MCV
+            # TODO problem when there is no non-mcv stats to fall back to
             predicate_conditions.append(
                 f" (pk_relation_name IS NULL AND aggregator_name = 'NONMCV' AND pred_col_name = '{predicate.col_id}') "
             )
@@ -128,6 +129,9 @@ def fetch_predicate_norms(
                         continue
 
                     norms = execute_fetchone_sql(con, sql)
+
+                    assert norms is not None and len(norms) > 0 # TODO potential problem location: eq-predicates that filter for non existing values, but all values had fit into a MCV list so no non-MCV fallback exists.
+                    assert all(norms)  # checks for each norm not None
 
                     # outside the SQL tables, column names are lower case
                     if groupby_vars_name_to_use is None:
