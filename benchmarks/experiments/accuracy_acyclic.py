@@ -113,7 +113,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     args_single_gby_cond["condition_on_single_gby_columns"] = False
     # TODO integrate somehow...
 
-    method_to_arguments = { # TODO update with parameter so everything isn't executed 4x times each time?
+    method_to_arguments = {  # TODO update with parameter so everything isn't executed 4x times each time?
         "og_lp_bound": args_og_lp_bound,
         "compute_p_norms": args_compute_p_norms,
         "fast_compute": args_fast_compute,
@@ -406,6 +406,14 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
+    if plot_title:
+        estimation_type = plot_title.replace(" ", "_")
+        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{estimation_type}"
+        os.makedirs(folder, exist_ok=True)
+        filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
+    else:
+        filepath_q_errors = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_q_errors.csv"
+
     true_norms_df = pd.read_csv(filepath_true_norms)
     estimated_norms_df = pd.read_csv(filepath_estimated_norms)
 
@@ -421,7 +429,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         prefix_to_use = ""
     overestimation_dict = {}
     overestimation_dict_looser_bounds = {}
-    row_numbers = range(len(true_norms_dict["QueryID"]))
+    row_numbers = list(range(len(true_norms_dict["QueryID"])))
     count_skipped_rows = 0
     query_ids_equal_true_est = set()
     for i in row_numbers:
@@ -488,25 +496,55 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     if count_plotted_queries == 0:
         print("No queries to plot")
         return
+
+    #TODO make the stuff after here a new plotting function reading that file?
+    # bringing it back into one query_id per row form
+    # overestimation_dict_to_save = copy.deepcopy(overestimation_dict)
+    overestimation_dict_to_save = {
+        "QueryID": [],
+    }
+    for p in p_values:
+        overestimation_dict_to_save[str(p)] = []
+
+    for i in row_numbers:
+        cur_id = true_norms_dict["QueryID"][i]
+        if cur_id not in overestimation_dict:
+            continue  # query got skipped (bc of true card == 0)
+
+        overestimation_dict_to_save["QueryID"].append(cur_id)
+        for p in p_values:
+            overestimation_dict_to_save[str(p)].append(overestimation_dict[cur_id][p])
+    df = pd.DataFrame(overestimation_dict_to_save)
+    df.sort_values("QueryID", inplace=True)
+    df.to_csv(filepath_q_errors, index=False)
+
+    p_labels = [r"$\ell_" + str(p) + r"$" for p in p_values if p != 11]
+    # p_labels.remove("11")
+    p_labels.append(r"$\ell_\infty$")
+
     plt.figure()
     for query_id in overestimation_dict.keys():
-        plt.scatter([str(p) for p in p_values], [overestimation_dict[query_id][p] for p in p_values], color="red", )
+        plt.scatter(p_labels, [overestimation_dict[query_id][p] for p in p_values], color="red", )
         # label="using multiple LPs")
         if plot_loose_bounds:
-            plt.scatter([str(p) for p in p_values], [overestimation_dict_looser_bounds[query_id][p] for p in p_values],
+            plt.scatter(p_labels, [overestimation_dict_looser_bounds[query_id][p] for p in p_values],
                         color="blue", )  # label="reusing og LP solution variables")
-        # plt.scatter(p_values, [true_norms_dict["l" + str(p)][query_id - 1] for p in p_values], label=str(query_id) + "_true")
-        # plt.scatter(p_values, [estimated_norms_dict["l" + str(p)][query_id - 1] for p in p_values],
+        # plt.scatter(p_labels, [true_norms_dict["l" + str(p)][query_id - 1] for p in p_values], label=str(query_id) + "_true")
+        # plt.scatter(p_labels, [estimated_norms_dict["l" + str(p)][query_id - 1] for p in p_values],
         #           label=str(query_id) + "_estimated")
 
     # plt.legend()
-    plt.ylabel("overestimation quotient")
+    plt.ylabel("q-error")
+    plt.xlabel(r"$\ell_p$-norm")
     plt.show()
 
     plt.figure()
     width = 0.2
-    positions_A = [i - width for i in
+    if plot_loose_bounds:
+        positions_A = [i - width for i in
                    p_values]  # TODO should still start at 1 though, as to not spill to the left of y axis
+    else:
+        positions_A = [p for p in p_values]
     positions_B = [i + width for i in p_values]
 
     plt.boxplot([[overestimation_dict[query_id][p] for query_id in overestimation_dict.keys()] for p in p_values],
@@ -517,10 +555,12 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
              for p in p_values], label=prefix_to_use, positions=positions_B, widths=0.25,
             boxprops=dict(color="red"))
 
-    plt.xticks(np.arange(0, 12), [str(p) for p in p_values])
+    plt.xticks(np.arange(0, 12), p_labels)
     plt.yscale('log')
-    plt.ylabel("overestimation quotient (log-scale)")
-    plt.legend()
+    plt.ylabel("q-error (log-scale)")
+    plt.xlabel(r"$\ell_p$-norm")
+    if plot_loose_bounds:
+        plt.legend()
     if plot_title:
         count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
         plot_title += f" ({count_plotted_queries} Queries)"
@@ -553,6 +593,115 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         plt.legend()
         plt.tight_layout()
         plt.show()
+
+
+# based on this stackoverflow answer: https://stackoverflow.com/a/19242176
+def _mk_groups(data):
+    try:
+        newdata = data.items()
+    except:
+        return
+
+    thisgroup = []
+    groups = []
+    for key, value in newdata:
+        newgroups = _mk_groups(value)
+        if newgroups is None:
+            thisgroup.append((key, value))
+        else:
+            thisgroup.append((key, len(newgroups[-1])))
+            if groups:
+                groups = [g + n for n, g in zip(newgroups, groups)]
+            else:
+                groups = newgroups
+    return [thisgroup] + groups
+
+
+def add_line(ax, xpos, ypos):
+    line = plt.Line2D([xpos, xpos], [ypos + .1, ypos],
+                      transform=ax.transAxes, color='black')
+    line.set_clip_on(False)
+    ax.add_line(line)
+
+
+def label_group_boxplot(ax, data):
+    groups = _mk_groups(data)
+    xy = groups.pop()
+    x, y = zip(*xy)
+    ly = len(y)
+    xticks = range(1, ly + 1)
+
+    ax.boxplot(y, positions=xticks)
+    ax.set_xticks(xticks)
+    ax.set_xticklabels(x)
+    ax.set_xlim(.5, ly + .5)
+    # ax.set_yscale("log")
+    # ax.yaxis.grid(True)
+
+    scale = 1. / ly
+    for pos in range(ly + 1):
+        # add_line(ax, pos * scale, -.1) lines for the smaller groups
+        pass
+    ypos = -.2
+    while groups:
+        group = groups.pop()
+        pos = 0
+        for label, rpos in group:
+            lxpos = (pos + .5 * rpos) * scale
+            ax.text(lxpos, ypos, label, ha='center', transform=ax.transAxes)
+            add_line(ax, pos * scale, ypos)  # lines between the larger groups
+            pos += rpos
+        # add_line(ax, pos * scale, ypos) # lines for a potential 3rd group?
+        ypos -= .1
+
+
+def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
+    """compares different benchmark types overestimations (q-errors) by plotting the boxplots next to each other"""
+    plt.figure()
+    # dict first (upper) join type -> snd (lower) join type -> list of all q-errors
+    data_dict: dict[str, dict[str, list[float]]] = {}
+    for cur_types in all_join_orderings:
+        estimation_type = "_+_".join(cur_types) + "_Joins"
+        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{estimation_type}"
+        filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
+        if not os.path.exists(filepath_q_errors):
+            continue
+        cur_overestimation_df = pd.read_csv(filepath_q_errors)
+        cur_dict = cur_overestimation_df.to_dict()
+        cur_l1_overestimates = [cur_dict["1"][row] for row in cur_dict["1"].keys()]
+        combine_left_and_right_outer = False
+
+        if (cur_types[0] not in data_dict
+                and (not combine_left_and_right_outer or cur_types[0] != "RIGHT")):
+            data_dict[cur_types[0]] = {}
+
+        if not combine_left_and_right_outer:
+            data_dict[cur_types[0]][cur_types[1]] = cur_l1_overestimates
+        else:
+            if cur_types[0] == "RIGHT":
+                if cur_types[1] == "RIGHT":
+                    data_dict["LEFT"]["LEFT"] += cur_l1_overestimates
+                else:
+                    data_dict["LEFT"][cur_types[1]] += cur_l1_overestimates
+            elif cur_types[1] == "RIGHT":
+                data_dict[cur_types[0]]["LEFT"] += cur_l1_overestimates
+
+            else:
+                data_dict[cur_types[0]][cur_types[1]] = cur_l1_overestimates
+
+    fig = plt.figure()
+    ax = fig.add_subplot(1, 1, 1)
+
+    label_group_boxplot(ax, data_dict)
+
+    plt.tight_layout()
+    fig.subplots_adjust(bottom=0.2)
+
+    plt.yscale('log')
+    plt.ylabel("q-error")
+    # plt.legend()
+
+    plt.show()
 
 
 def create_tpcds_csv_files():
@@ -1091,6 +1240,7 @@ tpcds_q3 = """select dt.d_year
               order by dt.d_year
                      , sum_agg desc
                      , brand_id limit 100; """
+
 if __name__ == "__main__":
 
     count_joins = False
@@ -1197,8 +1347,8 @@ if __name__ == "__main__":
 
         compute_outputs_true_lp_norms(benchmark,
                                       overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
-                                      workload_file=workload_file,
-                                      schema_data=schema_data, )
-        compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=True)
+                                      workload_file=workload_file, schema_data=schema_data, )
+        compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False, stop_plotting_early=True,
+                                           stop_plotting_after=-1)
 
     # TODO compare against self join solution

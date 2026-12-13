@@ -2,6 +2,8 @@
 import json
 import pprint
 import traceback
+
+import matplotlib
 import numpy as np
 import pandas as pd
 import sqlglot
@@ -512,37 +514,35 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
     output_statistics = {}
     for table_to_compute_for, column_to_compute in columns_to_compute_norms_for:
         new_col_key = column_to_compute.upper()
-        #TODO can reverse the if statements with the for loops to make the code a lot more compact here...
-        if column_to_compute == right_join_column or column_to_compute == left_join_column:
-            # need to add the inner norms and the norms of the remaining tuples
-            for table_key, column_key in inner_join_p_norms.keys():
-                if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
-                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
-                    cur_outer_norms_list = left_over_p_norms[(table_key, new_col_key)]
+
+        for table_key, column_key in inner_join_p_norms.keys():
+            if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
+                cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
+                cur_outer_norms_list = left_over_p_norms[(table_key, new_col_key)]
+
+                cond_keys = [cond_key for (table, column, cond_key) in statistics_no_prefix_trick.keys() if
+                             table == table_key and column == new_col_key]
+                assert len(cond_keys) == 1
+                cond_key = cond_keys[0]
+                cur_base_table_norms_list = statistics_no_prefix_trick[(table_key, new_col_key, cond_key)]
+
+                if column_to_compute == right_join_column or column_to_compute == left_join_column:
+                    # need to add the inner norms and the norms of the remaining tuples
                     summed_norms_list = [cur_inner_norms_dict[p] + cur_outer_norms_list[p] for p in
                                          range(len(cur_inner_norms_dict))]
                     output_statistics[(table_key, new_col_key)] = summed_norms_list
-        elif table_to_compute_for == right_table_alias:
-            # return only the results of the inner norms, as null values don't propagate
-            for table_key, column_key in inner_join_p_norms.keys():
-                if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
-                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
+                elif table_to_compute_for == right_table_alias:
+                    # return only the results of the inner norms, as null values don't propagate
                     output_statistics[(table_key, new_col_key)] = [cur_inner_norms_dict[p] for p in
                                                                    range(len(cur_inner_norms_dict))]
-        else:
-            # left table, but not a join column -> don't have prefix trick information -> add inner join + base table.
-            for table_key, column_key in inner_join_p_norms.keys():
-                if table_key == table_to_compute_for and column_key.upper() == column_to_compute.upper():
-                    cur_inner_norms_dict = inner_join_p_norms[(table_key, column_key)]
-                    print(statistics_no_prefix_trick)
-                    cond_keys = [cond_key for (table, column, cond_key) in statistics_no_prefix_trick.keys() if
-                                table == table_key and column == new_col_key]
-                    assert len(cond_keys) == 1
-                    cond_key = cond_keys[0]
-                    cur_base_table_norms_list = statistics_no_prefix_trick[(table_key, new_col_key, cond_key)]
+                else:
+                    # left table, but not a join column -> don't have prefix trick information -> add inner join + base table.
                     summed_norms_list = [cur_inner_norms_dict[p] + cur_base_table_norms_list[p] for p in
                                          range(len(cur_inner_norms_dict))]
                     output_statistics[(table_key, new_col_key)] = summed_norms_list
+                # TODO we could at least overwrite the l1 to always match? -> wanting to get the cardinality would otherwise differ based on the column used
+                # TODO in particular if it were a non-joining column of the right side...
+
     return output_statistics
 
 
@@ -1242,6 +1242,8 @@ def test_tpcds():
 
 
 if __name__ == "__main__":
+    #matplotlib.rcParams.update({'font.size': 18})
+
     # test_tpcds()
     # exit()
     # manually_test_query(query_semi_15_exact)
@@ -1281,10 +1283,6 @@ if __name__ == "__main__":
             print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
 
-            rebuild_stats = True
-            # if len(join_types) == 1:
-            #    rebuild_stats = False
-
             group_specific_join_orderings = True
             if group_specific_join_orderings:
                 all_join_types = ["INNER",
@@ -1294,17 +1292,21 @@ if __name__ == "__main__":
                                   ]
                 all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
                 # all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
-                all_join_orderings = [["INNER", "RIGHT"]]
-                # for other_type in all_join_types:
-                #    all_join_orderings.remove([other_type, "INNER"])
+                # all_join_orderings = [["INNER", "RIGHT"]]
+                for other_type in all_join_types:
+                    all_join_orderings.remove([other_type, "INNER"])
             else:
                 all_join_orderings = [[join_type]]
 
             # use_base_schema = True if join_type == "ANY_2" else False
             use_base_schema = True  # Always use the sqlstorm-tpcds base schema to save on rebuilding the stats...
+            rebuild_stats = True
             if use_base_schema:
                 rebuild_stats = False
             # TODO write an estimate benchmark function that just measures l1?
+            accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins",
+                                                            all_join_orderings=all_join_orderings)
+            exit()
             for join_order in all_join_orderings:
                 print("current join order", join_order)
                 estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl,
@@ -1314,18 +1316,19 @@ if __name__ == "__main__":
                 if not estimated_queries:
                     continue
                 plot_title = " + ".join(join_order) + " Joins"
-                # TODO could be nice to store results separately so I can push all to the repository...
                 try:
                     accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
                                                                         test_type="exotic_joins",
                                                                         stop_plotting_early=True,
                                                                         stop_plotting_after=-1, plot_title=plot_title)
+
                 except Exception as e:
                     traceback.print_exc()
                     print(e)
                     print(type(e))
                     continue
-
+            accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins",
+                                                            all_join_orderings=all_join_orderings)
         exit()
 
     db_manager = DatabaseManager(benchmark_schema=schema_data)
