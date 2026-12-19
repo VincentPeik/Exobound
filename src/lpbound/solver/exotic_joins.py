@@ -490,11 +490,10 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
 
     _, inner_join_p_norms = lpbound_solver.run_solver(jg, statistics, domain_size_statistics, "base",
                                                       compute_p_norms=True,
-                                                      columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
-                                                      )
-
+                                                      columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool)
     left_table_is_CTE = "STUB_TABLE" in left_table_alias
-    if left_table_is_CTE:
+    right_table_is_CTE = "STUB_TABLE" in right_table_alias
+    if left_table_is_CTE or right_table_is_CTE:
         # using the base table as the left_over_norms, as we cannot apply a prefix trick to distinguish between inner and outer part.
         left_over_p_norms = {}
         for (table_key, column_key, cond_key), p_norms in statistics_no_prefix_trick.items():
@@ -528,6 +527,7 @@ def left_outer_join_estimation(query, left_table_alias, right_table_alias,
 
                 if column_to_compute == right_join_column or column_to_compute == left_join_column:
                     # need to add the inner norms and the norms of the remaining tuples
+                    # TODO need to do some fallback stuff if we want it for the right join column -> maybe just replace it with the left join column early on?
                     summed_norms_list = [cur_inner_norms_dict[p] + cur_outer_norms_list[p] for p in
                                          range(len(cur_inner_norms_dict))]
                     output_statistics[(table_key, new_col_key)] = summed_norms_list
@@ -713,8 +713,8 @@ where d_date between '2002-2-01' and
     limit 100;"""
 
 
-def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI", depth=1) -> \
-        list[str] | list[tuple[str, list[str]]]:
+def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_type="SEMI", depth=1) -> list[
+    tuple[str, list[str], str]]:
     """finds all such joins that build leaves of the tree. I.e. joins of that type that operate only on base tables.
     :returns a list of all SQL statements representing those joins
     the join_order field is filled with [top join, bottom join] (if depth is 2)"""
@@ -730,8 +730,8 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             cur_join_type = cur_node['extra_info']['Join Type']
         left_child_node = cur_node['children'][0]
         right_child_node = cur_node['children'][1]
-        left_result: list[str] | list[tuple[str, list[str]]] = []
-        right_result: list[str] | list[tuple[str, list[str]]] = []
+        left_result: list[tuple[str, list[str], str]] = []
+        right_result: list[tuple[str, list[str], str]] = []
         if _subtree_contains_join(left_child_node):
             try:
                 left_result = extract_special_join_queries_from_explain_tree(left_child_node, schema_data, join_type,
@@ -739,7 +739,7 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             except Exception as e:
                 # if the subtree cannot be parsed, just skip it and continue with the other subtree
                 print("exception occurred, dropping subtree")
-                print(e)
+                print(e, type(e))
                 left_result = []
         if _subtree_contains_join(right_child_node):
             try:
@@ -747,7 +747,7 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
                                                                               depth=depth)
             except Exception as e:
                 print("exception occurred, dropping subtree")
-                print(e)
+                print(e, type(e))
                 right_result = []
 
         if cur_join_type == "CROSS_PRODUCT":
@@ -758,28 +758,31 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             if left_result and not right_result and len(left_result) == 1:
                 prev_res = left_result[0]
                 if isinstance(prev_res, tuple):  # TODO more robust handling
-                    prev_res: tuple[str, list[str]] = prev_res
-                    base_query, prev_join_types = prev_res
+                    prev_res: tuple[str, list[str], str] = prev_res
+                    base_query, prev_join_types, pk_fk_status = prev_res
                 else:
                     base_query = prev_res
                     prev_join_types = []
+                    pk_fk_status = ""
                 left = True
             elif right_result and not left_result and len(right_result) == 1:
                 prev_res = right_result[0]
                 if isinstance(prev_res, tuple):  # TODO more robust handling
-                    prev_res: tuple[str, list[str]] = prev_res
-                    base_query, prev_join_types = prev_res
+                    prev_res: tuple[str, list[str], str] = prev_res
+                    base_query, prev_join_types, pk_fk_status = prev_res
                 else:
                     base_query = prev_res
                     prev_join_types = []
+                    pk_fk_status = ""
                 right = True
             else:
                 base_query = None
                 prev_join_types = []
+                pk_fk_status = ""
 
             if base_query and (cur_join_type == join_type or join_type == "ANY"):
                 if "WITH" in base_query:
-                    return [(base_query, prev_join_types)]
+                    return [(base_query, prev_join_types, pk_fk_status)]
 
                 left_join_column, right_join_column = _extract_join_columns(cur_node)
                 if left:
@@ -804,10 +807,19 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
                 # TODO make it a select count(*) query
                 # TODO subquery needs to select all columns (though maybe not really...?)
                 # TODO track join types and pass it up/track to add to jsonl file as tag or similar...
-                return [(combined_query, [cur_join_type] + prev_join_types)]
+                left_is_FK = check_FK(left_table, left_join_column)
+                right_is_FK = check_FK(right_table, right_join_column)
+                if left_is_FK and right_is_FK:
+                    pk_fk_status = "FK-FK"
+                elif pk_fk_status == "":
+                    pk_fk_status = "PK-FK"
+                else:
+                    # keep old status
+                    pass
+                    # pk_fk_status = pk_fk_status
+                return [(combined_query, [cur_join_type] + prev_join_types, pk_fk_status)]
 
         combined_result = left_result + right_result
-        # TODO need to pile additional joins on there. Keep track of either depth or just list of added joins. E.g. ["SEMI", "LEFT"] or ["RIGHT] or [], etc.
 
         if combined_result:
             return combined_result
@@ -824,13 +836,44 @@ def extract_special_join_queries_from_explain_tree(cur_node, schema_data, join_t
             join_sql = create_exotic_query(left_table, right_table, join_condition, left_predicate_str,
                                            right_predicate_str, schema_data, cur_join_type, select_star=select_star)
             join_sql = " ".join(join_sql.split())
-            if depth > 1:
-                return [(join_sql, [cur_join_type])]
-            return [join_sql]
+
+            left_is_FK = check_FK(left_table, left_join_column)
+            right_is_FK = check_FK(right_table, right_join_column)
+            if left_is_FK and right_is_FK:
+                pk_fk_status = "FK-FK"
+            else:
+                pk_fk_status = "PK-FK"
+
+            return [(join_sql, [cur_join_type], pk_fk_status)]
         else:
             return []
 
     return []
+
+
+def check_FK(table_name, column_name, path_to_PK_FK_schema=None):
+    if path_to_PK_FK_schema is None:
+        path_to_PK_FK_schema = f"{LpBoundPaths.SCHEMAS_DIR}/tpcds-PK-FK-schema.json"
+    with open(path_to_PK_FK_schema) as fd:
+        schema_dict = json.load(fd)
+
+    for table_dict in schema_dict["tables"]:
+        if table_dict["name"].lower() != table_name.lower():
+            continue
+        if "column" in table_dict["primary key"] and table_dict["primary key"]["column"].lower() == column_name.lower():
+            return False  # is a primary key
+        elif "foreign keys" in table_dict:
+            for foreign_key_dict in table_dict["foreign keys"]:
+                if ("column" in foreign_key_dict and foreign_key_dict["column"].lower() == column_name.lower()) or (
+                        "columns" in foreign_key_dict and column_name.lower() in foreign_key_dict["columns"]):
+                    # its called "columns" if there is more than one column forming a FK -> kind of still means it is not a PK
+                    print("declared foreign key")
+                    return True  # FK
+
+    # TODO case of neither?
+    # assert False, "column could neither be identified as primary key nor foreign key"
+    print("not declared as PK or FK")
+    return True  # -> Fallback to FK should be fine. FK is likely closer to undeclared key. PKs should always be declared
 
 
 joblight_q1 = """SELECT *
@@ -873,7 +916,8 @@ def estimate_exotic_query(query_to_run: str, config: LpBoundConfig, columns_to_c
     return estimate_duckdb_explain_json(json_dict, config, columns_to_compute_norms_for)
 
 
-def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None, use_jsonl=False, depth=1):
+def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_handle=None, use_jsonl=False, depth=1,
+                                 mark_PK_FK=True):
     if join_types_to_handle is None:
         join_types_to_handle = ["SEMI", "RIGHT_SEMI"]
     config = LpBoundConfig(
@@ -898,7 +942,8 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
     # read the query from the workload file
 
     for join_type in join_types_to_handle:
-        new_benchmark_name = benchmark + "_" + join_type + "_" + str(depth)
+        depth_label = "" if depth == 1 else ("_" + str(depth))
+        new_benchmark_name = benchmark + "_" + join_type + depth_label
         if use_jsonl:
             output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{new_benchmark_name}/{new_benchmark_name}_queries_ids.jsonl"
         else:
@@ -906,7 +951,7 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
         # emptying output file
         with open(output_file, "w") as _:
             pass
-        all_special_join_queries = []
+        all_special_join_queries = {}
         next_id = 0
         with open(workload_file, "r") as f:
             for line in f:
@@ -926,21 +971,28 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
                     if use_jsonl:
                         cur_special_join_queries = [(query_id, query) for query in cur_special_join_queries]
                     if depth == 1 or not use_jsonl:
-                        all_special_join_queries += cur_special_join_queries
+                        for query_id, (query_sql, query_join_list, pk_fk_status) in cur_special_join_queries:
+                            if query_sql in all_special_join_queries:
+                                # already got this exact query -> skip it
+                                pass
+                            else:
+                                all_special_join_queries[query_sql] = (query_id, query_join_list, pk_fk_status)
                     else:  # Too many queries to store in memory? -> TODO double check if we can revert to one output file in the end
                         # TODO filtering out duplicate queries here somehow?
                         output = []
                         for query_id, query_body in cur_special_join_queries:
-                            if len(query_body) == 2:
-                                query_sql, query_join_list = query_body
-                                if depth == 2 and len(query_join_list) == 1:
-                                    # query contains only 1 join -> skip
+                            if len(query_body) == 3:
+                                query_sql, query_join_list, pk_fk_status = query_body
+                                if len(query_join_list) < depth:
+                                    # query contains too few join (only 1 join, buth depth 2) -> skip
                                     continue
                             else:
                                 query_sql = query_body
                                 query_join_list = None
+                                pk_fk_status = ""
                             if use_jsonl:
-                                data_dict = {"id": query_id, "query": query_sql, "join_list": query_join_list}
+                                data_dict = {"id": query_id, "query": query_sql, "join_list": query_join_list,
+                                             "pk_fk_status": pk_fk_status}
                                 json_str = json.dumps(data_dict)
                                 output.append(json_str)
                             else:
@@ -1003,26 +1055,29 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
         print(f"skipped {number_skipped_queries} queries that caused exceptions")
 
         # removing duplicate queries
-        output = list(set(all_special_join_queries))
+
         if use_jsonl:
             output = []
             unique_queries = set()
-            for query_id, query_sql in all_special_join_queries:
+            for query_sql, (query_id, query_join_list, pk_fk_status) in all_special_join_queries.items():
                 if query_sql in unique_queries:
                     continue
                 else:
                     unique_queries.add(query_sql)
-                data_dict = {"id": query_id, "query": query_sql}
+                data_dict = {"id": query_id, "query": query_sql, "join_list": query_join_list,
+                             "pk_fk_status": pk_fk_status}
                 json_str = json.dumps(data_dict)
                 output.append(json_str)
+        else:
+            output = list(set(all_special_join_queries.keys()))
 
-        assert output, "no queries produced...?"
+        assert output, ("no queries produced...?" + join_type)
         with open(output_file, "w") as f:
             f.writelines("\n".join(output))
 
 
 def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, use_jsonl=False, rebuild_stats=True,
-                       use_base_schema=False, specific_join_order_to_use=None):
+                       use_base_schema=False, specific_join_order_to_use=None, only_PK_FK=False, only_FK_FK=False):
     if use_base_schema:
         true_benchmark_name = benchmark
         base_schema_name = "sqlstorm_tpc-ds"
@@ -1069,9 +1124,13 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
             json_dict = json.loads(cur_line)
             query_id = int(json_dict["id"])
             query_sql = json_dict["query"]
+            pk_fk_status = json_dict["pk_fk_status"] if "pk_fk_status" in json_dict else ""
             if (specific_join_order_to_use and "join_list" in json_dict and
                     json_dict["join_list"] != specific_join_order_to_use
                     and not specific_join_order_to_use == ["ANY_2"]):
+                continue
+            if (pk_fk_status == "PK-FK" and only_FK_FK) or (pk_fk_status == "FK-FK" and only_PK_FK):
+                print("Skipping some of pk/fk-fk join types")
                 continue
         else:
             query_id = cur_query_id
@@ -1242,7 +1301,8 @@ def test_tpcds():
 
 
 if __name__ == "__main__":
-    #matplotlib.rcParams.update({'font.size': 18})
+    # matplotlib.rcParams.update({'font.size': 18})
+    accuracy_acyclic.configure_style()
 
     # test_tpcds()
     # exit()
@@ -1268,14 +1328,16 @@ if __name__ == "__main__":
 
     if benchmark_est:
         join_types = [
-            # "SEMI",
-            # "RIGHT_SEMI",
+            "SEMI",
+            "RIGHT_SEMI",
             # "ANTI", "RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
-            # "LEFT",
+            "LEFT",
             "RIGHT",
-            # "FULL"
+            "FULL"
         ]
+        # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=True, mark_PK_FK=True)
+        # exit()
         use_ANY_2 = True
         if use_ANY_2:
             join_types = ["ANY_2"]
@@ -1286,33 +1348,32 @@ if __name__ == "__main__":
             group_specific_join_orderings = True
             if group_specific_join_orderings:
                 all_join_types = ["INNER",
-                                  "SEMI", "RIGHT_SEMI",
+                                  # "SEMI", "RIGHT_SEMI",
                                   # "ANTI", "RIGHT_ANTI",
-                                  "LEFT", "RIGHT", "FULL"
+                                  # "LEFT", "RIGHT", "FULL"
+                                  "OUTER"
                                   ]
                 all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
-                # all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
+                all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
                 # all_join_orderings = [["INNER", "RIGHT"]]
-                for other_type in all_join_types:
-                    all_join_orderings.remove([other_type, "INNER"])
+                # for other_type in all_join_types:
+                #    all_join_orderings.remove([other_type, "INNER"])
             else:
                 all_join_orderings = [[join_type]]
 
             # use_base_schema = True if join_type == "ANY_2" else False
             use_base_schema = True  # Always use the sqlstorm-tpcds base schema to save on rebuilding the stats...
             rebuild_stats = True
-            if use_base_schema:
-                rebuild_stats = False
+            #if use_base_schema: # TODO enable after building stats once to save time
+            #    rebuild_stats = False
             # TODO write an estimate benchmark function that just measures l1?
-            accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins",
-                                                            all_join_orderings=all_join_orderings)
-            exit()
             for join_order in all_join_orderings:
                 print("current join order", join_order)
                 estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl,
                                                        rebuild_stats=rebuild_stats,
                                                        use_base_schema=use_base_schema,
-                                                       specific_join_order_to_use=join_order)
+                                                       specific_join_order_to_use=join_order, only_PK_FK=False,
+                                                       only_FK_FK=False)
                 if not estimated_queries:
                     continue
                 plot_title = " + ".join(join_order) + " Joins"
@@ -1320,15 +1381,17 @@ if __name__ == "__main__":
                     accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
                                                                         test_type="exotic_joins",
                                                                         stop_plotting_early=True,
-                                                                        stop_plotting_after=-1, plot_title=plot_title)
+                                                                        stop_plotting_after=-1, plot_title=plot_title,
+                                                                        paper_version=True)
 
                 except Exception as e:
                     traceback.print_exc()
                     print(e)
                     print(type(e))
                     continue
-            accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins",
-                                                            all_join_orderings=all_join_orderings)
+            if use_ANY_2:
+                accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins",
+                                                                all_join_orderings=all_join_orderings)
         exit()
 
     db_manager = DatabaseManager(benchmark_schema=schema_data)
@@ -1381,7 +1444,7 @@ if __name__ == "__main__":
     plt.bar(x_arrangement + width / 2, estimated_norms, width=width, label="estimated norms")
     plt.xticks(x_arrangement, [str(p) for p in p_values])
     plt.yscale('log')
-    plt.ylabel("norms (log-scale)")
+    plt.ylabel("norms (log scale)")
     plt.legend()
     plt.tight_layout()
 
@@ -1391,7 +1454,7 @@ if __name__ == "__main__":
         plt.figure()
         plt.bar(p_values, overestimation, width=0.6, label="overestimation")
         plt.yscale('log')
-        plt.ylabel("overestimation quotient (log-scale)")
+        plt.ylabel("overestimation quotient (log scale)")
         plt.legend()
         plt.show()
 

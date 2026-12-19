@@ -1,3 +1,15 @@
+# ExoBound
+
+Extending LpBound to more exotic SQL constructs. This is an extension of the LpBound framework. Follow the setup for LpBound. Additionally, install the TPC-DS dataset as explained in the [New Data and Queries](#new-data-and-queries) section.
+
+TODO
+ 
+ 
+ 
+ 
+ 
+ 
+(original LpBound README.md:)
 # LpBound
 
 ![Paper](https://img.shields.io/badge/paper-arXiv:2502.05912-red) ![License](https://img.shields.io/badge/license-MIT-blue)

@@ -14,6 +14,9 @@ import sys
 import duckdb
 import pandas as pd
 
+from pathlib import Path
+import matplotlib
+
 from lpbound.duckdb_adapter.duckdb_manager import DatabaseManager
 
 # add parent directory to the sys path
@@ -361,7 +364,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
             column_to_compute_norms_for = column
             # setting an additional output column to reference when building the degree sequences
             modified_benchmark_query = benchmark_query.replace("SELECT *",
-                                                               "SELECT " + column_to_compute_norms_for + " as jc, *")
+                                                               "SELECT " + alias + "." + column_to_compute_norms_for + " as jc, *")
             if "DISTINCT" in modified_benchmark_query or "distinct" in modified_benchmark_query:
                 select_clause, remaining_sql = modified_benchmark_query.split("FROM")[0], \
                     modified_benchmark_query.split("FROM")[1]
@@ -386,7 +389,6 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
 
             query_identifier = f"{query_id}__{alias}__{column}"
             result = compute_true_norms_as_df(con, modified_benchmark_query, query_identifier)
-            print("df_res", result)
             if not wrote_once:
                 result.to_csv(result_path, index=False, mode="w", header=True)
                 wrote_once = True
@@ -401,14 +403,15 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
 
 
 def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic",
-                                       stop_plotting_early=True, stop_plotting_after=10, plot_title=None):
+                                       stop_plotting_early=True, stop_plotting_after=10, plot_title: str | None = None,
+                                       paper_version=False):
     """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
-    if plot_title:
-        estimation_type = plot_title.replace(" ", "_")
-        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{estimation_type}"
+    if plot_title and "+" in plot_title:
+        plot_title = plot_title.replace(" ", "_")
+        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{plot_title}"
         os.makedirs(folder, exist_ok=True)
         filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
     else:
@@ -497,7 +500,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         print("No queries to plot")
         return
 
-    #TODO make the stuff after here a new plotting function reading that file?
+    # TODO make the stuff after here a new plotting function reading that file?
     # bringing it back into one query_id per row form
     # overestimation_dict_to_save = copy.deepcopy(overestimation_dict)
     overestimation_dict_to_save = {
@@ -518,11 +521,11 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     df.sort_values("QueryID", inplace=True)
     df.to_csv(filepath_q_errors, index=False)
 
-    p_labels = [r"$\ell_" + str(p) + r"$" for p in p_values if p != 11]
+    p_labels = [str(p) for p in p_values if p != 11]
     # p_labels.remove("11")
-    p_labels.append(r"$\ell_\infty$")
+    p_labels.append(r"$\infty$")
 
-    plt.figure()
+    fig = plt.figure()
     for query_id in overestimation_dict.keys():
         plt.scatter(p_labels, [overestimation_dict[query_id][p] for p in p_values], color="red", )
         # label="using multiple LPs")
@@ -536,13 +539,20 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     # plt.legend()
     plt.ylabel("q-error")
     plt.xlabel(r"$\ell_p$-norm")
-    plt.show()
+    if paper_version:
+        folder = str(LpBoundPaths.OUTPUT_DIR) + "/figures/"
+        if plot_title:
+            filename = plot_title + "_points.pdf"
+        else:
+            filename = "comparison.pdf"
+        export_figure(fig, folder + filename)
+    else:
+        plt.show()
 
-    plt.figure()
+    fig = plt.figure()
     width = 0.2
     if plot_loose_bounds:
-        positions_A = [i - width for i in
-                   p_values]  # TODO should still start at 1 though, as to not spill to the left of y axis
+        positions_A = [i - width for i in p_values]
     else:
         positions_A = [p for p in p_values]
     positions_B = [i + width for i in p_values]
@@ -557,16 +567,23 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
     plt.xticks(np.arange(0, 12), p_labels)
     plt.yscale('log')
-    plt.ylabel("q-error (log-scale)")
+    plt.ylabel("q-error (log scale)")
     plt.xlabel(r"$\ell_p$-norm")
     if plot_loose_bounds:
         plt.legend()
-    if plot_title:
+    if plot_title and not paper_version:
         count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
-        plot_title += f" ({count_plotted_queries} Queries)"
-        plt.title(plot_title)
+        plt.title(plot_title + f" ({count_plotted_queries} Queries)")
     plt.tight_layout()
-    plt.show()
+    if paper_version:
+        folder = str(LpBoundPaths.OUTPUT_DIR) + "/figures/"
+        if plot_title:
+            filename = plot_title + "_overestimation.pdf"
+        else:
+            filename = "comparison.pdf"
+        export_figure(fig, folder + filename)
+    else:
+        plt.show()
 
     for i in row_numbers:
         if stop_plotting_early and i >= stop_plotting_after:
@@ -574,12 +591,14 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             return
 
         query_id_name = true_norms_dict["QueryID"][i]
-        plt.figure()
-        plt.title("p_norms for " + str(query_id_name))
+        fig = plt.figure()
+        if not paper_version:
+            plt.title("p_norms for " + str(query_id_name))
 
-        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm")
         plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
-                    label="estimated norm")
+                    label="estimated norm", color="C1")
+        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm",
+                    color="C0")
         if plot_loose_bounds:
             plt.scatter([str(p) for p in p_values],
                         [estimated_norms_dict[prefix_to_use + "_l" + str(p)][i] for p in p_values],
@@ -587,12 +606,20 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             # TODO also compare using gby to not using gby
 
         plt.yscale('log')
-        plt.ylabel("p norms (log-scale)")
+        plt.ylabel(r"norm value (log scale)")
+        plt.xlabel(r"$\ell_p$-norm")
         # TODO idk if having a fixed scale is that helpful
         plt.ylim(bottom=1)
         plt.legend()
         plt.tight_layout()
-        plt.show()
+        if paper_version:
+            if plot_title:
+                filename = plot_title + "individual_norms_" + str(i) + ".pdf"
+            else:
+                filename = "individual_norms_" + str(i) + ".pdf"
+            export_figure(fig, str(LpBoundPaths.OUTPUT_DIR) + "/figures/" + filename)
+        else:
+            plt.show()
 
 
 # based on this stackoverflow answer: https://stackoverflow.com/a/19242176
@@ -657,9 +684,9 @@ def label_group_boxplot(ax, data):
 
 def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
     """compares different benchmark types overestimations (q-errors) by plotting the boxplots next to each other"""
-    plt.figure()
     # dict first (upper) join type -> snd (lower) join type -> list of all q-errors
-    data_dict: dict[str, dict[str, list[float]]] = {}
+    # data_dict: dict[str, dict[str, list[float]]] = {}
+    data_dict: dict[str, list[float]] = {}
     for cur_types in all_join_orderings:
         estimation_type = "_+_".join(cur_types) + "_Joins"
         folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{estimation_type}"
@@ -669,14 +696,16 @@ def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
         cur_overestimation_df = pd.read_csv(filepath_q_errors)
         cur_dict = cur_overestimation_df.to_dict()
         cur_l1_overestimates = [cur_dict["1"][row] for row in cur_dict["1"].keys()]
+        print(cur_l1_overestimates)
         combine_left_and_right_outer = False
 
-        if (cur_types[0] not in data_dict
-                and (not combine_left_and_right_outer or cur_types[0] != "RIGHT")):
-            data_dict[cur_types[0]] = {}
+        # if (cur_types[0] not in data_dict
+        #        and (not combine_left_and_right_outer or cur_types[0] != "RIGHT")):
+        #    data_dict[cur_types[0]] = {}
 
         if not combine_left_and_right_outer:
-            data_dict[cur_types[0]][cur_types[1]] = cur_l1_overestimates
+            num_queries = len(cur_l1_overestimates)
+            data_dict[(cur_types[0] + "+\n" + cur_types[1] + "\n" + f"({num_queries} Queries)")] = cur_l1_overestimates
         else:
             if cur_types[0] == "RIGHT":
                 if cur_types[1] == "RIGHT":
@@ -692,16 +721,26 @@ def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
     fig = plt.figure()
     ax = fig.add_subplot(1, 1, 1)
 
-    label_group_boxplot(ax, data_dict)
+    # label_group_boxplot(ax, data_dict)
+    y = list(data_dict.values())
+    ly = len(y)
+    xticks = range(1, ly + 1)
+
+    ax.boxplot(y, positions=xticks)
+    ax.set_xticks(xticks)
+    ax.set_xticklabels(list(data_dict.keys()))
+    ax.set_xlim(.5, ly + .5)
 
     plt.tight_layout()
     fig.subplots_adjust(bottom=0.2)
 
     plt.yscale('log')
-    plt.ylabel("q-error")
+    plt.ylabel("q-error (log scale)")
     # plt.legend()
 
-    plt.show()
+    path = str(LpBoundPaths.OUTPUT_DIR) + "/figures/plot_any_2_overestimation.pdf"
+    export_figure(fig, path=path)
+    # plt.show()
 
 
 def create_tpcds_csv_files():
@@ -1125,7 +1164,7 @@ def plot_full_query_estimations(data_estimates=None, x_labels=("1", "30", "34"))
     plt.yscale("log")
     plt.tight_layout()
 
-    plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.png", dpi=1200)
+    plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.pdf", dpi=1200)
 
 
 # from https://stackoverflow.com/a/73248888
@@ -1187,7 +1226,6 @@ def count_join_occurrences():
                 # print(e)
                 continue
             num_counted += 1
-
             json_data = json.loads(res)
             join_list = list(get_values_with_key_from_nested_json(json_data, "Join Type"))
             join_types = set(join_list)
@@ -1241,23 +1279,119 @@ tpcds_q3 = """select dt.d_year
                      , sum_agg desc
                      , brand_id limit 100; """
 
+import shutil
+
+PARAMETERS = {'parts': 0, 'l0_theta': 1, 'K': 2, 'hh_theta': 3, 'max_p': 4}
+PARAMETER_LABELS = {'parts': 'Partitions', 'l0_theta': 'Light-Theta precision',
+                    'K': 'Heavy-key cap K', 'hh_theta': 'Heavy-Theta precision', 'max_p': 'Maximum norm order'}
+MODES = ('estimated', 'actual', 'clipped')
+LABELS = {'estimated': 'Estimated', 'actual': 'Actual', 'clipped': 'Clipped'}
+COLORS = {'estimated': '#718096', 'actual': '#FFC0CB', 'clipped': '#D3D3D3'}
+STATS_COMPONENTS = ['l0_stats', 'lp_stats', 'hh_stats']
+STATS_COLORS = {'l0_stats': '#277da1', 'lp_stats': '#43aa8b', 'hh_stats': '#e69f00'}
+FONT_SIZES = {'title': 20, 'axis_label': 20, 'tick': 20, 'legend': 25, 'base': 20}
+
+
+def configure_style():
+    """Use the PGF/Palatino style from fig2-plot.ipynb."""
+    if shutil.which('pdflatex') is None:
+        raise RuntimeError('pdflatex is required for LaTeX PDFs.')
+    matplotlib.use("pgf")
+
+    matplotlib.rcParams.update({
+        "pgf.texsystem": "pdflatex",
+        "pgf.rcfonts": False,
+        "font.family": "serif",
+        "pgf.preamble": "\n".join([
+            r"\usepackage{amsmath}",
+            r"\usepackage{bm}",
+            r"\usepackage{graphicx}",
+            r"\usepackage{mathpazo}",
+        ]),
+
+        "axes.labelsize": FONT_SIZES["axis_label"],
+        "axes.titlesize": FONT_SIZES["title"],
+        "axes.titlepad": 6.0,
+        "axes.labelpad": 4.0,
+        "axes.linewidth": 0.75,
+        "axes.grid": True,
+        "axes.grid.axis": "y",
+        "axes.edgecolor": "black",
+        "axes.labelcolor": "black",
+
+        "xtick.labelsize": FONT_SIZES["tick"],
+        "ytick.labelsize": FONT_SIZES["tick"] - 3,
+        "xtick.direction": "in",
+        "ytick.direction": "in",
+        "xtick.major.size": 0,
+        "ytick.major.size": 2.5,
+        "xtick.major.width": 1.0,
+        "ytick.major.width": 1.0,
+
+        "lines.linewidth": 3.0,
+        "lines.markersize": 7.5,
+        "lines.markeredgewidth": 0.8,
+
+        "axes.spines.top": True,  # changed these to True, to get box/border ardound the figure
+        "axes.spines.right": True,
+        "axes.spines.left": True,
+        "axes.spines.bottom": True,
+
+        "legend.fontsize": FONT_SIZES["legend"],
+        "legend.frameon": True,
+        "legend.handlelength": 2.0,
+        "legend.handletextpad": 0.3,
+        "legend.columnspacing": 0.8,
+        "legend.borderpad": 0.2,
+
+        "font.size": FONT_SIZES["base"],
+        "text.color": "black",
+        "axes.titleweight": "normal",
+        "axes.labelweight": "normal",
+        "mathtext.fontset": "cm",
+        'grid.linestyle': '--',
+        'grid.linewidth': 0.6,
+        'grid.alpha': 0.35,
+    })
+
+
+def export_figure(fig, path, preview_width=800):
+    """Save an already laid-out figure as PDF, previewing when Poppler is installed."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, format='pdf', bbox_inches='tight', dpi=300)
+    # if shutil.which('pdftoppm') is not None: # TODO could be nice to get to work
+    #    preview = subprocess.run(
+    #        ['pdftoppm', '-singlefile', '-png', '-scale-to', '1800', str(path)],
+    #        check=True, capture_output=True,
+    #    )
+    #    display(Image(data=preview.stdout, width=preview_width))
+    # else:
+    #    print('Inline preview skipped: install poppler-utils (Debian/Ubuntu) or '
+    #          'poppler (Homebrew) to provide pdftoppm.')
+    print(f'PDF: {path}')
+    plt.close(fig)
+    return path
+
 if __name__ == "__main__":
 
     count_joins = False
     if count_joins:
         count_join_occurrences()
         exit()
-    import matplotlib
 
-    matplotlib.rcParams.update({'font.size': 18})
+    paper_version = True
+    # matplotlib.rcParams.update({'font.size': 18})
+    if paper_version:
+        configure_style()
 
     # enable once to build benchmarks
-    rebuild_benchmarks = False
+    rebuild_benchmarks = True
     if rebuild_benchmarks:
-        build_benchmarks("joblight", groupby=True)
+        build_benchmarks("joblight", groupby=False)
         # build_benchmarks("jobrange", groupby=True)
-        build_benchmarks("tpcds", groupby=True)
-        build_benchmarks("tpcds", groupby=False)
+        #build_benchmarks("tpcds", groupby=True)
+        #build_benchmarks("tpcds", groupby=False)
 
     re_write_subqueries = False
     if re_write_subqueries:
@@ -1315,7 +1449,7 @@ if __name__ == "__main__":
         exit()
 
     benchmarks_to_use = [
-        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "joblight"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
     for benchmark in benchmarks_to_use:
         if "gby" in benchmark:
@@ -1334,7 +1468,8 @@ if __name__ == "__main__":
         # build_benchmarks(benchmark, enable_groupby)
         # for non group by benchmarks still need to manually add columns_to_compute_norms_for
         if enable_groupby == False:
-            overwrite_columns_to_compute_norms_for = [("T", "production_year"), ]  # ("T", "kind_id")] #TODO revert?
+            overwrite_columns_to_compute_norms_for = [
+                ("T", "id"), ]  # ("T", "kind_id")] #TODO revert? [("T", "production_year"), ]
         else:
             overwrite_columns_to_compute_norms_for = None
 
@@ -1348,7 +1483,12 @@ if __name__ == "__main__":
         compute_outputs_true_lp_norms(benchmark,
                                       overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
                                       workload_file=workload_file, schema_data=schema_data, )
+        if overwrite_columns_to_compute_norms_for is not None:
+            cols_to_compute = overwrite_columns_to_compute_norms_for[0][0] + "_" + overwrite_columns_to_compute_norms_for[0][1]
+        else:
+            cols_to_compute = ""
         compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False, stop_plotting_early=True,
-                                           stop_plotting_after=-1)
+                                           stop_plotting_after=5, plot_title="accuracy_acyclic_" + benchmark + "_" + cols_to_compute,
+                                           paper_version=paper_version)
 
     # TODO compare against self join solution

@@ -242,9 +242,9 @@ def run_base_lp_solver(
                         time_after = time.perf_counter()
                         timer.add_time(time_after - time_before)
 
-        if compute_p_norms and verbose:
-            print(
-                f"value of new pool({target_var}) for {str(col_to_compute_for)}: {lp_variables[target_var].solution_value()}")
+                if compute_p_norms and verbose:
+                    print(
+                    f"value of new pool({target_var}) for {str(col_to_compute_for)}: {lp_variables[target_var].solution_value()}")
 
     if compute_p_norms or compute_p_norms_fast:
         if verbose:
