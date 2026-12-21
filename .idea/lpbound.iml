@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module external.system.id="pyproject.toml" type="PYTHON_MODULE" version="4">
+  <component name="NewModuleRootManager">
+    <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
+      <excludeFolder url="file://$MODULE_DIR$/notebooks/plots" />
+      <excludeFolder url="file://$MODULE_DIR$/results" />
+      <excludeFolder url="file://$MODULE_DIR$/src/lpbound/cpp_solver/lpbound_parallel/raw_input" />
+      <excludeFolder url="file://$MODULE_DIR$/src/lpbound/cpp_solver/lpbound_parallel/input_data/jobjoin" />
+      <excludeFolder url="file://$MODULE_DIR$/src/lpbound/cpp_solver/lpbound_parallel/input_data/joblight" />
+      <excludeFolder url="file://$MODULE_DIR$/src/lpbound/cpp_solver/lpbound_parallel/input_data/stats" />
+      <excludeFolder url="file://$MODULE_DIR$/benchmarks/workloads/sqlstorm_tpc-ds/queries" />
+    </content>
+    <orderEntry type="jdk" jdkName="WSL (Ubuntu): (/home/vincent/lpbound-venv/bin/python) (2)" jdkType="Python SDK" />
+    <orderEntry type="sourceFolder" forTests="false" />
+  </component>
+</module>

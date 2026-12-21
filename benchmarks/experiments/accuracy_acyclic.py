@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import pprint
+import shutil
 
 import numpy as np
 from duckdb import DuckDBPyConnection
@@ -55,7 +56,7 @@ def extract_groupby_vars_from_sql(sql: str, schema_data: BenchmarkSchema) -> lis
 
 
 def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload_file=None,
-                          overwrite_columns_to_compute_norms_for=None):
+                          overwrite_columns_to_compute_norms_for=None, include_fast_compute=False):
     benchmark = config.benchmark_name
 
     dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/{benchmark}/"
@@ -86,7 +87,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     timer_p_norms_single_gby_cond = Timer()
 
     # estimating only the l1 norm, (so base LpBound)
-    args_og_lp_bound = {"input_query_sql": 1,  # default, will be overwritten
+    args_og_lp_bound = {"input_query_sql": " ",  # default, will be overwritten
                         "config": config,
                         "dump_lp_program_file": None,  # default, will be overwritten
                         "verbose": verbose,
@@ -119,15 +120,35 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     method_to_arguments = {  # TODO update with parameter so everything isn't executed 4x times each time?
         "og_lp_bound": args_og_lp_bound,
         "compute_p_norms": args_compute_p_norms,
-        "fast_compute": args_fast_compute,
         "single_gby_cond": args_single_gby_cond
     }
+    if include_fast_compute:
+        method_to_arguments["fast_compute"] = args_fast_compute
+
     for method, arguments in method_to_arguments.items():
         method_to_p_norms_per_p[method] = copy.deepcopy(p_norms_per_p)
         for i in tqdm(range(len(query_ids))):
             query_id = query_ids[i]
 
             query_sql = queries[query_id - 1]
+            skip_alias = True  # TODO kind of temporary switch. for the CTE versions of joblight T.id is not available in the main query.
+            if skip_alias and overwrite_columns_to_compute_norms_for and overwrite_columns_to_compute_norms_for[0][0].lower() == "t":
+                print(overwrite_columns_to_compute_norms_for)
+                # quick fix
+                print("qsql", query_sql)
+                if "cte4" in query_sql:
+                    alias_to_use = "cte4"
+                elif "cte3" in query_sql:
+                    alias_to_use = "cte3"
+                elif "cte2" in query_sql:
+                    alias_to_use = "cte2"
+                elif "cte1" in query_sql:
+                    alias_to_use = "cte1"
+                elif "cte0" in query_sql:
+                    alias_to_use = "cte0"
+                else:
+                    alias_to_use = "t"
+                overwrite_columns_to_compute_norms_for = [(alias_to_use.upper(), "id")]
 
             if overwrite_columns_to_compute_norms_for is None and config.enable_groupby:
                 columns_to_compute_norms_for = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
@@ -135,8 +156,9 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                                                 columns_to_compute_norms_for]
             else:
                 columns_to_compute_norms_for = overwrite_columns_to_compute_norms_for
-
-            use_multiple_columns_at_once = True  # TODO more like a temporary switcher. revert to just using all columns (or whatever is best)
+            print(columns_to_compute_norms_for)
+            print(query_sql)
+            use_multiple_columns_at_once = True  # TODO more like a temporary switcher. revert to just using all columns (or whatever is best) TODO probably just keep this
             if use_multiple_columns_at_once:
                 column_sets = [columns_to_compute_norms_for]
             else:
@@ -157,11 +179,13 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                         query_identifier = f"{query_id}__{alias_column_pair[0]}__{alias_column_pair[1]}"
                         this_query_ids.append(query_identifier)
                         estimates.append(this_estimate)
+                        assert this_estimate
 
                 if not method == "og_lp_bound":
                     for alias_column_pair in sorted(p_norms.keys()):
                         norms = p_norms[alias_column_pair]
                         for p, norm in norms.items():
+                            assert norm
                             method_to_p_norms_per_p[method][p].append(norm)
 
     result_dictionary = {
@@ -170,15 +194,17 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     }
     for p, norms_list in method_to_p_norms_per_p["compute_p_norms"].items():
         result_dictionary["l" + str(p)] = norms_list
-    for p, norms_list in method_to_p_norms_per_p["fast_compute"].items():
-        result_dictionary["loose_est_l" + str(p)] = norms_list
-    # TODO some check that the looser bound isn't lower that og (with some eps error tolerance)
+
+    if "fast_compute" in method_to_p_norms_per_p:
+        for p, norms_list in method_to_p_norms_per_p["fast_compute"].items():
+            result_dictionary["loose_est_l" + str(p)] = norms_list
+        # TODO some check that the looser bound isn't lower that og (with some eps error tolerance)
 
     if "single_gby_cond" in method_to_p_norms_per_p:
         for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
             result_dictionary["single_gbys_l" + str(p)] = norms_list
 
-    print(result_dictionary.keys())
+    print(result_dictionary)
     result = pd.DataFrame(result_dictionary)
     result.sort_values("QueryID", inplace=True)
 
@@ -363,6 +389,24 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
             # resetting query_sql # TODO can probably solve this more easily/elegantly
             column_to_compute_norms_for = column
             # setting an additional output column to reference when building the degree sequences
+
+            skip_alias = True
+            if skip_alias and column_to_compute_norms_for and overwrite_columns_to_compute_norms_for[0][0].lower() == "t":
+                # quick fix
+                if "cte4" in benchmark_query:
+                    alias_to_use = "cte4"
+                elif "cte3" in benchmark_query:
+                    alias_to_use = "cte3"
+                elif "cte2" in benchmark_query:
+                    alias_to_use = "cte2"
+                elif "cte1" in benchmark_query:
+                    alias_to_use = "cte1"
+                elif "cte0" in benchmark_query:
+                    alias_to_use = "cte0"
+                else:
+                    alias_to_use = "t"
+                alias = alias_to_use
+
             modified_benchmark_query = benchmark_query.replace("SELECT *",
                                                                "SELECT " + alias + "." + column_to_compute_norms_for + " as jc, *")
             if "DISTINCT" in modified_benchmark_query or "distinct" in modified_benchmark_query:
@@ -409,13 +453,16 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
     filepath_estimated_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_full_estimations.csv"
-    if plot_title and "+" in plot_title:
+
+    if plot_title:
         plot_title = plot_title.replace(" ", "_")
-        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{plot_title}"
-        os.makedirs(folder, exist_ok=True)
-        filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
-    else:
-        filepath_q_errors = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_q_errors.csv"
+
+        if "+" in plot_title:
+            folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{plot_title}"
+            os.makedirs(folder, exist_ok=True)
+            filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
+        else:
+            filepath_q_errors = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_q_errors.csv"
 
     true_norms_df = pd.read_csv(filepath_true_norms)
     estimated_norms_df = pd.read_csv(filepath_estimated_norms)
@@ -1249,6 +1296,131 @@ def count_join_occurrences():
         print("")
 
 
+def convert_joblight_to_nested_CTEs():
+    benchmark = "joblight"
+    workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries.sql"
+    schema_path = f"{LpBoundPaths.BENCHMARKS_DIR}/schemas/{benchmark}_schema.json"
+    output_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries_as_CTEs.sql"
+    with open(schema_path, "r") as fd:
+        schema_data = json.load(fd)
+    with open(workload_file, "r") as f:
+        queries = f.readlines()
+
+    query_ids = range(1, len(queries) + 1)
+    output_queries = []
+    for query_id in tqdm(range(len(query_ids))):
+        cur_query = queries[query_id - 1]
+        new_sql = convert_query_to_nested_CTEs(cur_query, schema_data['relations'])
+        new_sql.strip()
+        assert new_sql
+        output_queries.append(new_sql)
+
+    with open(output_file, "w") as f:
+        f.writelines("\n".join(output_queries) + "\n")
+
+
+def convert_query_to_nested_CTEs(query, schema_data):
+    ast = parse_one(query)
+
+    alias_to_join_column_map = {}
+    for eq_pred in ast.find_all(exp.EQ):
+        if isinstance(eq_pred.left, exp.Column) and isinstance(eq_pred.right, exp.Column):
+            # join
+            alias_to_join_column_map[eq_pred.left.table] = eq_pred.left.this.this
+            alias_to_join_column_map[eq_pred.right.table] = eq_pred.right.this.this
+
+    list_predicates_remaining: list[exp.EQ | exp.GT | exp.GTE | exp.LT | exp.LTE | exp.Between] = []
+    list_tables_remaining = [t for t in ast.find_all(exp.Table)]
+    where_clause = ast.find(exp.Where)
+    for predicate_type in [exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between]:
+        list_predicates_remaining += [p for p in where_clause.find_all(predicate_type)]
+
+    # converting it to nested CTEs
+    # (all joins are on a single join column/pool: t.id)
+    # first pick two tables, turn their join into a CTE move all related predicates.
+    # Then always take 1 table combine it with the previous CTE into a new CTE move all remaining related predicates there...
+
+    if len(list_tables_remaining) <= 2:
+        return query.replace("\n", " ")  # No need for CTEs
+    sql_output = "WITH "
+    tables_CTE = []
+    predicates_cur_CTE = []
+
+    cte_counter = 0
+    # initialize with title.id as that is a PK
+    prev_CTE_name = "title"
+    aliases_in_CTE = ["t"]
+    table_node = None
+    for table in list_tables_remaining:
+        if table.this.this == prev_CTE_name:
+            table_node = table
+    assert table_node is not None
+    list_tables_remaining.remove(table_node)
+    tables_CTE.append(table_node)
+
+    for predicate in list_predicates_remaining[:]:
+        if isinstance(predicate.left, exp.Column) and predicate.left.table in aliases_in_CTE:
+            if isinstance(predicate.right, exp.Literal) or (
+                    isinstance(predicate.right, exp.Column) and predicate.right.table in aliases_in_CTE):
+                list_predicates_remaining.remove(predicate)
+                predicates_cur_CTE.append(predicate)
+
+    for table_main in list_tables_remaining[:]:
+        list_tables_remaining.remove(table_main)
+        table_name = table_main.this.this
+        table_alias = table_main.alias
+
+        for predicate in list_predicates_remaining[:]:
+            if isinstance(predicate.left, exp.Column) and (
+                    predicate.left.table in aliases_in_CTE or predicate.left.table == table_alias) and (
+                    isinstance(predicate.right, exp.Literal) or (isinstance(predicate.right, exp.Column) and (
+                    predicate.right.table in aliases_in_CTE or predicate.right.table == table_alias))):
+                # if all aliases used in the predicate are present between the CTE and the new table to add, move the predicate to the new CTE
+                list_predicates_remaining.remove(predicate)
+                predicates_cur_CTE.append(predicate)
+
+        for predicate in predicates_cur_CTE:
+            if predicate.left.table in aliases_in_CTE:
+                predicate.left.set("table", exp.to_identifier(prev_CTE_name))
+            if isinstance(predicate.right, exp.Column) and predicate.right.table in aliases_in_CTE:
+                predicate.right.set("table", exp.to_identifier(prev_CTE_name))
+
+        select_stmts = [f"{alias}.{column} as {column}" for (alias, column) in alias_to_join_column_map.items() if
+                        alias == table_alias]
+        select_stmts += [f"{prev_CTE_name}.{column} as {column}" for (alias, column) in alias_to_join_column_map.items()
+                         if alias in aliases_in_CTE]
+        CTE_ast = (
+            exp
+            .select(*select_stmts)
+            .from_(f"{prev_CTE_name} as {prev_CTE_name}")
+            .join(f"{table_name} as {table_alias}")
+        )
+        if predicates_cur_CTE:
+            combined_predicates = exp.and_(*predicates_cur_CTE)
+            CTE_ast.where(combined_predicates, copy=False)
+        else:
+            assert False
+        prev_CTE_name = "cte" + str(cte_counter)
+        cte_counter += 1
+        aliases_in_CTE.append(table_alias)
+        predicates_cur_CTE = []
+
+        if len(list_predicates_remaining) > 0:
+            sql_output += f" {prev_CTE_name} AS ({CTE_ast.sql()}),"
+        else:
+            # remove the comma from the last CTE
+            sql_output = sql_output[:-1]
+
+            # last CTE becomes main query.
+            # The main query needs select *
+            main_query = CTE_ast.sql()
+            select, rest = main_query.split(" FROM ", maxsplit=1)
+            main_query = "SELECT * FROM " + rest
+            sql_output += " " + main_query
+
+    return sql_output
+
+
 sql_storm_semi_query = """SELECT COUNT(*)                AS total_sales,
                                  SUM(ws_ext_sales_price) AS total_revenue,
                                  AVG(ws_quantity)        AS avg_quantity_per_sale
@@ -1278,8 +1450,6 @@ tpcds_q3 = """select dt.d_year
               order by dt.d_year
                      , sum_agg desc
                      , brand_id limit 100; """
-
-import shutil
 
 PARAMETERS = {'parts': 0, 'l0_theta': 1, 'K': 2, 'hh_theta': 3, 'max_p': 4}
 PARAMETER_LABELS = {'parts': 'Partitions', 'l0_theta': 'Light-Theta precision',
@@ -1373,7 +1543,9 @@ def export_figure(fig, path, preview_width=800):
     plt.close(fig)
     return path
 
+
 if __name__ == "__main__":
+    # convert_joblight_to_nested_CTEs()
 
     count_joins = False
     if count_joins:
@@ -1389,9 +1561,10 @@ if __name__ == "__main__":
     rebuild_benchmarks = True
     if rebuild_benchmarks:
         build_benchmarks("joblight", groupby=False)
+        build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
-        #build_benchmarks("tpcds", groupby=True)
-        #build_benchmarks("tpcds", groupby=False)
+        # build_benchmarks("tpcds", groupby=True)
+        # build_benchmarks("tpcds", groupby=False)
 
     re_write_subqueries = False
     if re_write_subqueries:
@@ -1449,19 +1622,26 @@ if __name__ == "__main__":
         exit()
 
     benchmarks_to_use = [
-        "joblight"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
-    for benchmark in benchmarks_to_use:
-        if "gby" in benchmark:
-            benchmark = benchmark.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
+    use_nested_CTEs = True
+
+    for og_benchmark_name in benchmarks_to_use:
+        if "gby" in og_benchmark_name:
+            benchmark = og_benchmark_name.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
             variant = "small"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
-        elif "subqueries" in benchmark:
-            benchmark = benchmark.split("_")[0]
+        elif "subqueries" in og_benchmark_name:
+            benchmark = og_benchmark_name.split("_")[0]
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Subqueries.sql"
             enable_groupby = True
+        elif use_nested_CTEs:
+            benchmark = og_benchmark_name
+            workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries_as_CTEs.sql"
+            enable_groupby = False
         else:
+            benchmark = og_benchmark_name
             workload_file = None
             enable_groupby = True if "tpcds" in benchmark else False
 
@@ -1476,7 +1656,6 @@ if __name__ == "__main__":
         verbose = False
         estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,
                               overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for)
-
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
             schema_data: BenchmarkSchema = json.load(f)
 
@@ -1484,11 +1663,14 @@ if __name__ == "__main__":
                                       overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
                                       workload_file=workload_file, schema_data=schema_data, )
         if overwrite_columns_to_compute_norms_for is not None:
-            cols_to_compute = overwrite_columns_to_compute_norms_for[0][0] + "_" + overwrite_columns_to_compute_norms_for[0][1]
+            cols_to_compute = overwrite_columns_to_compute_norms_for[0][0] + "_" + \
+                              overwrite_columns_to_compute_norms_for[0][1]
         else:
             cols_to_compute = ""
+        plot_title = "accuracy_acyclic_" + og_benchmark_name + "_" + cols_to_compute
+        if use_nested_CTEs:
+            plot_title += "_nested_CTEs"
         compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False, stop_plotting_early=True,
-                                           stop_plotting_after=5, plot_title="accuracy_acyclic_" + benchmark + "_" + cols_to_compute,
-                                           paper_version=paper_version)
+                                           stop_plotting_after=5, plot_title=plot_title, paper_version=paper_version)
 
     # TODO compare against self join solution

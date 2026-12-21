@@ -202,6 +202,7 @@ def _find_source_table_name_to_column(column_to_resolve, cur_node, schema_data) 
     if cur_node['name'] == 'COMPARISON_JOIN' or cur_node['name'] == 'CROSS_PRODUCT':
         left_res = _find_source_table_name_to_column(column_to_resolve, cur_node['children'][0], schema_data)
         right_res = _find_source_table_name_to_column(column_to_resolve, cur_node['children'][1], schema_data)
+        # TODO this function currently doesn't work for benchmarks like JOB(IMDB) with non-unique column names
         assert (left_res is None) ^ (right_res is None)  # XOR: exactly one result should be None
         if left_res is not None:
             return left_res
@@ -574,10 +575,12 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
         output_statistics = left_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                        columns_to_compute_norms_for,
                                                        config, injected_norms, left_join_column, right_join_column)
+        min_l0 = l0_right_side
     else:
         output_statistics = right_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                         columns_to_compute_norms_for,
                                                         config, injected_norms, left_join_column, right_join_column)
+        min_l0 = l0_left_side
 
     # Overwriting l0 norms of the join columns. For those the assumption that as many distinct values join as possible does not hold.
     # The highest l0 norm for the join column gets produced when no values join. Then the l0 is l0_left + l0_right
@@ -585,10 +588,17 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
     right_key = (right_table_alias, right_join_column)
 
     # overwriting the computed l0 norms with the sum of both input norms. (For the join column only)
-    if left_key in output_statistics:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
-        output_statistics[left_key][0] = l0_left_side + l0_right_side
-    elif right_key in output_statistics:
-        output_statistics[right_key][0] = l0_left_side + l0_right_side
+    for join_col_key in [left_key, right_key]:
+        if join_col_key in output_statistics:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
+            output_statistics[join_col_key][0] = l0_left_side + l0_right_side
+            # this even applies to all degrees, just with less impact -> add the l0 everywhere
+            for p in range(1, len(output_statistics[join_col_key])):
+                cur_norm = output_statistics[join_col_key][p]
+                sum_of_powers = cur_norm ** p
+                sum_of_powers += min_l0
+                output_statistics[join_col_key][p] = sum_of_powers ** (1 / p)
+
+    # TODO check if/how we can update outputs for non-joining columns as well... maybe add the l0 for the join column there as well?
 
     return output_statistics
 
@@ -1305,7 +1315,6 @@ if __name__ == "__main__":
     accuracy_acyclic.configure_style()
 
     # test_tpcds()
-    # exit()
     # manually_test_query(query_semi_15_exact)
     # exit()
     config = LpBoundConfig(
@@ -1328,31 +1337,33 @@ if __name__ == "__main__":
 
     if benchmark_est:
         join_types = [
-            "SEMI",
-            "RIGHT_SEMI",
+            # "SEMI",
+            # "RIGHT_SEMI",
             # "ANTI", "RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
             "LEFT",
-            "RIGHT",
-            "FULL"
+            # "RIGHT",
+            # "FULL"
         ]
         # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=True, mark_PK_FK=True)
         # exit()
-        use_ANY_2 = True
+        use_ANY_2 = False
         if use_ANY_2:
             join_types = ["ANY_2"]
         for join_type in join_types:
             print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
 
-            group_specific_join_orderings = True
+            group_specific_join_orderings = False
             if group_specific_join_orderings:
                 all_join_types = ["INNER",
-                                  # "SEMI", "RIGHT_SEMI",
+                                  "SEMI", "RIGHT_SEMI",
                                   # "ANTI", "RIGHT_ANTI",
-                                  # "LEFT", "RIGHT", "FULL"
-                                  "OUTER"
+                                  "LEFT", "RIGHT", "FULL"
+                                                   "OUTER"
                                   ]
+                # for simplified graph that only shows inner + outer combinations
+                all_join_types = ["INNER", "OUTER"]
                 all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
                 all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
                 # all_join_orderings = [["INNER", "RIGHT"]]
@@ -1363,20 +1374,28 @@ if __name__ == "__main__":
 
             # use_base_schema = True if join_type == "ANY_2" else False
             use_base_schema = True  # Always use the sqlstorm-tpcds base schema to save on rebuilding the stats...
-            rebuild_stats = True
-            #if use_base_schema: # TODO enable after building stats once to save time
-            #    rebuild_stats = False
+            if use_base_schema:  # TODO enable after building stats once to save time
+                rebuild_stats = False
+            else:
+                rebuild_stats = True
             # TODO write an estimate benchmark function that just measures l1?
+            only_PK_FK = False
+            only_FK_FK = True
             for join_order in all_join_orderings:
                 print("current join order", join_order)
                 estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl,
                                                        rebuild_stats=rebuild_stats,
                                                        use_base_schema=use_base_schema,
-                                                       specific_join_order_to_use=join_order, only_PK_FK=False,
-                                                       only_FK_FK=False)
+                                                       specific_join_order_to_use=join_order, only_PK_FK=only_PK_FK,
+                                                       only_FK_FK=only_FK_FK)
                 if not estimated_queries:
                     continue
                 plot_title = " + ".join(join_order) + " Joins"
+                if only_PK_FK:
+                    plot_title += "_PK-FK only"
+                elif only_FK_FK:
+                    plot_title += "_FK-FK only"
+
                 try:
                     accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
                                                                         test_type="exotic_joins",

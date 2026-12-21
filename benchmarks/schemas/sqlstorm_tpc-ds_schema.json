@@ -545,7 +545,8 @@
             "S_STATE",
             "S_COMPANY_NAME",
             "S_STREET_NAME",
-            "S_COMPANY_ID"
+            "S_COMPANY_ID",
+            "S_MARKET_ID"
         ],
         "STUB_TABLE_0": [
             "STUB_ATTRIBUTE_0",
@@ -568,7 +569,8 @@
             "SS_STORE_SK",
             "SS_TICKET_NUMBER",
             "SS_SOLD_DATE_SK",
-            "SS_HDEMO_SK"
+            "SS_HDEMO_SK",
+            "SS_PROMO_SK"
         ],
         "ITEM": [
             "I_ITEM_SK",
@@ -608,7 +610,8 @@
             "CS_PROMO_SK",
             "CS_WAREHOUSE_SK",
             "CS_ORDER_NUMBER",
-            "CS_BILL_CDEMO_SK"
+            "CS_BILL_CDEMO_SK",
+            "CS_SHIP_ADDR_SK"
         ],
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
@@ -639,7 +642,8 @@
             "CR_ITEM_SK",
             "CR_RETURNED_DATE_SK",
             "CR_RETURNING_CUSTOMER_SK",
-            "CR_ORDER_NUMBER"
+            "CR_ORDER_NUMBER",
+            "CR_RETURNING_CDEMO_SK"
         ],
         "CUSTOMER_DEMOGRAPHICS": [
             "CD_DEMO_SK"
@@ -666,7 +670,10 @@
         "DATE_DIM": [
             "D_YEAR",
             "D_MOY",
-            "D_MONTH_SEQ"
+            "D_MONTH_SEQ",
+            "D_DOW",
+            "D_HOLIDAY",
+            "D_WEEKEND"
         ],
         "STORE": [
             "S_STATE",
@@ -743,13 +750,17 @@
             "CA_ZIP, 1, 5)"
         ],
         "WAREHOUSE": [
-            "W_STATE"
+            "W_STATE",
+            "W_CITY"
         ],
         "WEB_SITE": [
             "WEB_COUNTRY"
         ],
         "PROMOTION": [
             "P_DISCOUNT_ACTIVE"
+        ],
+        "LENGTH(CUSTOMER_ADDRESS": [
+            "CA_STATE)"
         ]
     },
     "groupby_variables": {
@@ -1035,7 +1046,8 @@
             "D_YEAR",
             "D_MONTH_SEQ",
             "D_MOY",
-            "D_DOW"
+            "D_DOW",
+            "D_WEEK_SEQ"
         ],
         "STORE_SALES": [
             "SS_SOLD_DATE_SK",
@@ -1046,7 +1058,8 @@
             "C_BIRTH_YEAR",
             "C_BIRTH_MONTH",
             "C_CUSTOMER_SK",
-            "C_CURRENT_CDEMO_SK"
+            "C_CURRENT_CDEMO_SK",
+            "C_BIRTH_DAY"
         ],
         "INVENTORY": [
             "INV_DATE_SK",
@@ -1072,7 +1085,8 @@
         ],
         "WEB_RETURNS": [
             "WR_RETURN_AMT",
-            "WR_RETURNED_DATE_SK"
+            "WR_RETURNED_DATE_SK",
+            "WR_RETURN_QUANTITY"
         ],
         "COALESCE(HOUSEHOLD_DEMOGRAPHICS": [
             "HD_INCOME_BAND_SK, 0)"
@@ -1086,7 +1100,8 @@
         ],
         "LENGTH(CUSTOMER_ADDRESS": [
             "CA_STREET_NAME)",
-            "CA_COUNTRY)"
+            "CA_COUNTRY)",
+            "CA_CITY)"
         ],
         "CUSTOMER_ADDRESS": [
             "CA_ZIP",
@@ -1114,7 +1129,8 @@
             "I_ITEM_DESC)"
         ],
         "WAREHOUSE": [
-            "W_WAREHOUSE_ID"
+            "W_WAREHOUSE_ID",
+            "W_WAREHOUSE_NAME"
         ],
         "SHIP_MODE": [
             "SM_TYPE"
@@ -1124,6 +1140,17 @@
         ],
         "CATALOG_RETURNS": [
             "CR_RETURNED_DATE_SK"
+        ],
+        "CATALOG_SALES": [
+            "CS_SOLD_DATE_SK"
+        ],
+        "PROMOTION": [
+            "P_END_DATE_SK",
+            "P_START_DATE_SK"
+        ],
+        "COALESCE(INCOME_BAND": [
+            "IB_LOWER_BOUND, 0)",
+            "IB_UPPER_BOUND, 9999999)"
         ]
     },
     "fk_pk_joins_dict": {}

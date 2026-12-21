@@ -33,13 +33,22 @@ def convert_p_norms_to_main_query_names(p_norms, mapping_columns_subquery_to_lis
 def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str | None = None, verbose=False,
                                    compute_p_norms: bool = False,
                                    include_stats_conditioned_on_gby: bool = False,
-                                   condition_on_single_gby_columns: bool = False):
+                                   condition_on_single_gby_columns: bool = False,
+                                   columns_to_compute_norms_for: list[AliasColPair] | None = None):
     """estimates the cardinality of a query containing a subquery/CTE.
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
     2. estimate p-norms of all subqueries/CTEs
     3. Inject the computed statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
     # TODO do it for each CTE and stuff later on
-    query, _, _ = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
+    query, _, CTE_alias_to_stub_column = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
+    # adjusting columns_to_compute_norms_for
+    if columns_to_compute_norms_for:
+        for i, (alias, column) in enumerate(columns_to_compute_norms_for):
+            # TODO check if alias needs renaming? Somehow not?
+            column = CTE_alias_to_stub_column[alias.lower()][column]
+            new_column_tuple = (alias, column)
+            columns_to_compute_norms_for[i] = new_column_tuple
+
     if verbose:
         print(query)
     p_norms = _estimate_subqueries(query, config, dump_lp_folder, verbose=verbose,
@@ -64,26 +73,28 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
         dump_lp_program_file = None
 
     select_node = parse_one(main_query).find(exp.Select)
-    if compute_p_norms and select_node.args["expressions"] != [exp.Star()]:
-        # TODO currently can't handle select * here...
-        columns_to_compute_norms_for = []
-        # TODO already got Select * here -> TODO might need to clean up/double check some more
-        for alias_node in select_node.args["expressions"]:
-            if isinstance(alias_node, exp.Alias):
-                column_node = alias_node.this
-            else:
-                assert isinstance(alias_node, exp.Column)
-                column_node = alias_node
-            og_table_name = column_node.table
-            og_attribute_name = column_node.this.this
-            mapping_key = (og_table_name.upper(), og_attribute_name)
-            columns_to_compute_norms_for.append(mapping_key)
-        columns_to_compute_norms_for_to_join_pool = {}
+
+    if compute_p_norms:
+        if columns_to_compute_norms_for:
+            columns_to_compute_norms_for_to_join_pool = {}
+        else:
+            if select_node.args["expressions"] == [exp.Star()]:
+                assert False, "cannot have select * in subquery, need to be able to infer columns_to_compute from select stmt"
+            columns_to_compute_norms_for = []
+            for alias_node in select_node.args["expressions"]:
+                if isinstance(alias_node, exp.Alias):
+                    column_node = alias_node.this
+                else:
+                    assert isinstance(alias_node, exp.Column)
+                    column_node = alias_node
+                og_table_name = column_node.table
+                og_attribute_name = column_node.this.this
+                mapping_key = (og_table_name.upper(), og_attribute_name)
+                columns_to_compute_norms_for.append(mapping_key)
+            columns_to_compute_norms_for_to_join_pool = {}
     else:
         columns_to_compute_norms_for = None
         columns_to_compute_norms_for_to_join_pool = None
-        compute_p_norms = False
-
     statistics, domain_size_statistics, jg = fetch_statistics_for_query(main_query, config,
                                                                         injected_norms=norms_to_inject,
                                                                         columns_to_compute_norms_for=columns_to_compute_norms_for,
@@ -162,11 +173,14 @@ def _estimate_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str 
             og_attribute_name = column_node.this.this
             mapping_key = (og_table_name.upper(), og_attribute_name)
             columns_to_compute_norms_for.append(mapping_key)
-
             # remove the alias
             alias_node.set("alias", "")
 
         subquery = ast_subquery.sql()
+        # need to replace the select columns entirely if it isn't a group-by query
+        if not "distinct" in subquery.lower():
+            select_node.set("expressions", [exp.Star()])
+            subquery = ast_subquery.sql()
         if dump_lp_folder:
             dump_lp_program_file = dump_lp_folder + "sub_query.lp"
         else:
@@ -199,6 +213,7 @@ def _estimate_subqueries(query: str, config: LpBoundConfig, dump_lp_folder: str 
             compute_p_norms=True,
             columns_to_compute_norms_for_to_join_pool=columns_to_compute_norms_for_to_join_pool
         )
+        assert cur_p_norms
         converted_p_norms = convert_p_norms_to_main_query_names(cur_p_norms,
                                                                 cur_mapping_columns_subquery_to_list_main_query)
         p_norms.update(converted_p_norms)
@@ -214,13 +229,12 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
 
     CTE_to_stub = {}
     cur_stub = 0
+    cur_column_stub = 0
     CTE_alias_to_stub_column = {}
     table_to_its_aliases = {}
 
     # finding all CTE names and aliases and assigning them stub tables/columns. Conveniently for TPC all CTEs' attributes get aliases
-    for CTE in ast.find_all(
-            exp.CTE):  # TODO also need subqueries -> potentially problematic because those are unnamed
-        # TODO subqueries in general need special handling
+    for CTE in ast.find_all(exp.CTE):
         table_name = CTE.alias
         table_identifier = exp.to_identifier(table_name)
         stub_table_name = "stub_table_" + str(cur_stub)
@@ -242,7 +256,6 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
                 table_occurrence.set("this", stub_table_identifier)
 
         CTE_alias_to_stub_column[table_name] = {}
-        cur_column_stub = 0
         all_aliases = list(CTE.find(exp.Select).find_all(exp.Alias))
 
         for attr_alias in all_aliases:
@@ -250,6 +263,7 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
             alias_identifier = exp.to_identifier(given_alias)
             # TODO should make more clear what exactly is fetched by each call (.this/.alias/.this.this/etc.) in this function (all functions with sqlglot ast)
 
+            assert cur_column_stub < 10
             stub_attribute_name = "stub_attribute_" + str(cur_column_stub)
             stub_identifier = exp.to_identifier(stub_attribute_name)
 

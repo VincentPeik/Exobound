@@ -1,7 +1,6 @@
 import re
 
-from lpbound.solver import subquery_handling
-
+from lpbound.solver.subquery_handling import estimate_query_with_subqueries
 from lpbound.config.lpbound_config import LpBoundConfig
 
 # from lpbound.solver.lp_solver import run_solver
@@ -54,18 +53,24 @@ def estimate_p_norms(
         include_stats_conditioned_on_gby=True,
         condition_on_single_gby_columns: bool = False
 ) -> tuple[float, dict[AliasColPair, dict[int, float]]]:
-    # TODO could kind of remove the estimate_p_norms function again, as it is only used by the subquery_estimator
-    # handle CTEs
+    # handle non-inner joins with a specific function
+    # if contains_exotic_join(input_query_sql): # TODO would need to fix circular import for this...
+    # print("Using exotic join estimator")
+    # assert columns_to_compute_norms_for
+    # cardinality_estimate, p_norms = estimate_exotic_query(input_query_sql, config,
+    #                                                      columns_to_compute_norms_for=columns_to_compute_norms_for)
+    # return cardinality_estimate, p_norms
+    # handle CTEs with a specific function
     if "with" in input_query_sql.lower():
         # pass arguments to the subquery handling function
         dump_lp_folder = dump_lp_program_file.split(".")[0] if dump_lp_program_file else None
-        # TODO can't get LP-Norms of main query yet, though it should be an easy fix
-        cardinality_estimate, p_norms = subquery_handling.estimate_query_with_subqueries(query=input_query_sql,
-                                                                                         config=config,
-                                                                                         dump_lp_folder=dump_lp_folder,
-                                                                                         verbose=verbose,
-                                                                                         compute_p_norms=compute_p_norms,
-                                                                                         include_stats_conditioned_on_gby=include_stats_conditioned_on_gby)
+        cardinality_estimate, p_norms = estimate_query_with_subqueries(query=input_query_sql,
+                                                                       config=config,
+                                                                       dump_lp_folder=dump_lp_folder,
+                                                                       verbose=verbose,
+                                                                       compute_p_norms=compute_p_norms,
+                                                                       include_stats_conditioned_on_gby=include_stats_conditioned_on_gby,
+                                                                       columns_to_compute_norms_for=columns_to_compute_norms_for)
         return cardinality_estimate, p_norms
 
     columns_to_compute_norms_for_to_join_pool = {}
@@ -93,6 +98,13 @@ def estimate_p_norms(
     )
 
     return estimation, p_norms
+
+
+def contains_exotic_join(
+        input_query_sql: str,
+):
+    keywords = [" LEFT ", " RIGHT ", " FULL ", " EXISTS ", " IN "]
+    return any(keyword in input_query_sql.upper() for keyword in keywords)
 
 
 def build_lpbound_statistics(lpbound_config: LpBoundConfig) -> dict[str, float]:

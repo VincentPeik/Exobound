@@ -141,6 +141,7 @@ def _fetch_statistics(con: DuckDBPyConnection, join_graph: JoinGraph, max_p: int
     statistics = fetch_base_norms(con, join_graph, statistics, max_p, injected_norms,
                                   condition_on_group_by_vars=condition_on_group_by_vars,
                                   condition_on_single_gby_columns=condition_on_single_gby_columns,
-                                  use_prefix_trick=use_prefix_trick, reduce_prefix_size_by_one_block=reduce_prefix_size_by_one_block)
+                                  use_prefix_trick=use_prefix_trick,
+                                  reduce_prefix_size_by_one_block=reduce_prefix_size_by_one_block)
     # print(statistics)
     return statistics
