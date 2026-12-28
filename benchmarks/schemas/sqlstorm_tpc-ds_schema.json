@@ -586,7 +586,8 @@
             "WR_RETURNING_ADDR_SK",
             "WR_RETURNED_DATE_SK",
             "WR_RETURNING_CUSTOMER_SK",
-            "WR_ITEM_SK"
+            "WR_ITEM_SK",
+            "WR_ORDER_NUMBER"
         ],
         "HOUSEHOLD_DEMOGRAPHICS": [
             "HD_DEMO_SK",

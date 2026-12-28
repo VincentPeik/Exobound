@@ -39,7 +39,6 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     1. In the main query SQL replace those temp table's names and attributes' names with those of the stub tables inserted into schema/database
     2. estimate p-norms of all subqueries/CTEs
     3. Inject the computed statistics (p-norms) of the subqueries for those stub tables into estimating the main queries' cardinality"""
-    # TODO do it for each CTE and stuff later on
     query, _, CTE_alias_to_stub_column = _rename_cte_to_stubs(query)  # TODO add schema here, maybe
     # adjusting columns_to_compute_norms_for
     if columns_to_compute_norms_for:
@@ -58,7 +57,10 @@ def estimate_query_with_subqueries(query: str, config: LpBoundConfig, dump_lp_fo
     norms_to_inject = p_norms
     # remove the CTEs
     ast = parse_one(query)
-    ast.args.pop("with", None)
+    with_keyword = "with"
+    if "with_" in ast.args:
+        with_keyword = "with_"
+    ast.args.pop(with_keyword, None)
     # removing aliases
     for alias_node in ast.expressions:
         alias_node.set("alias", "")
@@ -275,7 +277,10 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
 
             # renaming all usages of the attribute in the other sub-/main-queries
             main_query_ast = ast
-            subquery_ast = main_query_ast.args.pop("with", None)
+            with_keyword = "with"
+            if "with_" in main_query_ast.args:
+                with_keyword = "with_"
+            subquery_ast = main_query_ast.args.pop(with_keyword, None)
 
             # renaming in main query
             for attribute_occurrence in main_query_ast.find_all(exp.Column):
@@ -290,7 +295,9 @@ def _rename_cte_to_stubs(query: str, schema_data=None):
                         if attribute_occurrence.this == alias_identifier and attribute_occurrence.table in \
                                 table_to_its_aliases[table_name]:
                             attribute_occurrence.this.set("this", stub_identifier)
-
-            main_query_ast.set("with", subquery_ast)
+            with_keyword = "with"
+            if "with_" in main_query_ast.args:
+                with_keyword = "with_"
+            main_query_ast.set(with_keyword, subquery_ast)
             ast = main_query_ast
     return ast.sql(), CTE_to_stub, CTE_alias_to_stub_column

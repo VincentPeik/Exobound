@@ -56,9 +56,9 @@ def extract_groupby_vars_from_sql(sql: str, schema_data: BenchmarkSchema) -> lis
 
 
 def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload_file=None,
-                          overwrite_columns_to_compute_norms_for=None, include_fast_compute=False):
+                          overwrite_columns_to_compute_norms_for=None, include_fast_compute=False,
+                          second_workload_file: str | None = None):
     benchmark = config.benchmark_name
-
     dump_lp_program_path = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/{benchmark}/"
     estimation_result_path = f"{LpBoundPaths.RESULTS_DIR}/accuracy_acyclic/{benchmark}/"
     os.makedirs(dump_lp_program_path, exist_ok=True)
@@ -70,6 +70,12 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     # read the query from the workload file
     with open(workload_file, "r") as f:
         queries = f.readlines()
+
+    if second_workload_file:
+        with open(second_workload_file, "r") as f:
+            second_query_set = f.readlines()
+    else:
+        second_query_set = None
     query_ids = range(1, len(queries) + 1)
     # query_ids = [50]  # FIXME: for debugging
 
@@ -108,6 +114,10 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     args_fast_compute["compute_p_norms"] = False
     args_fast_compute["compute_p_norms_fast"] = True
     args_fast_compute["timer"] = timer_p_norms_fast
+    if second_workload_file:
+        # instead use these args for the second workload to compare
+        args_fast_compute["compute_p_norms"] = True
+        args_fast_compute["compute_p_norms_fast"] = False
 
     # TODO argument for single_groupby and sets of group_by_vars. TODO also something like combined?
 
@@ -129,26 +139,10 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         method_to_p_norms_per_p[method] = copy.deepcopy(p_norms_per_p)
         for i in tqdm(range(len(query_ids))):
             query_id = query_ids[i]
-
             query_sql = queries[query_id - 1]
-            skip_alias = True  # TODO kind of temporary switch. for the CTE versions of joblight T.id is not available in the main query.
-            if skip_alias and overwrite_columns_to_compute_norms_for and overwrite_columns_to_compute_norms_for[0][0].lower() == "t":
-                print(overwrite_columns_to_compute_norms_for)
-                # quick fix
-                print("qsql", query_sql)
-                if "cte4" in query_sql:
-                    alias_to_use = "cte4"
-                elif "cte3" in query_sql:
-                    alias_to_use = "cte3"
-                elif "cte2" in query_sql:
-                    alias_to_use = "cte2"
-                elif "cte1" in query_sql:
-                    alias_to_use = "cte1"
-                elif "cte0" in query_sql:
-                    alias_to_use = "cte0"
-                else:
-                    alias_to_use = "t"
-                overwrite_columns_to_compute_norms_for = [(alias_to_use.upper(), "id")]
+
+            if method == "fast_compute" and second_query_set:
+                query_sql = second_query_set[query_id - 1]
 
             if overwrite_columns_to_compute_norms_for is None and config.enable_groupby:
                 columns_to_compute_norms_for = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
@@ -156,8 +150,6 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                                                 columns_to_compute_norms_for]
             else:
                 columns_to_compute_norms_for = overwrite_columns_to_compute_norms_for
-            print(columns_to_compute_norms_for)
-            print(query_sql)
             use_multiple_columns_at_once = True  # TODO more like a temporary switcher. revert to just using all columns (or whatever is best) TODO probably just keep this
             if use_multiple_columns_at_once:
                 column_sets = [columns_to_compute_norms_for]
@@ -165,13 +157,33 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                 column_sets = [[individual_column] for individual_column in columns_to_compute_norms_for]
 
             for column_set in column_sets:
+                skip_alias = True  # TODO kind of temporary switch. for the CTE versions of joblight T.id is not available in the main query.
+
+                if method == "fast_compute" and second_query_set and skip_alias and overwrite_columns_to_compute_norms_for and \
+                        overwrite_columns_to_compute_norms_for[0][0].lower() == "t":
+                    # quick fix
+                    if "cte4" in query_sql:
+                        alias_to_use = "cte4"
+                    elif "cte3" in query_sql:
+                        alias_to_use = "cte3"
+                    elif "cte2" in query_sql:
+                        alias_to_use = "cte2"
+                    elif "cte1" in query_sql:
+                        alias_to_use = "cte1"
+                    elif "cte0" in query_sql:
+                        alias_to_use = "cte0"
+                    else:
+                        alias_to_use = "t"
+                    column_set = [(alias_to_use.upper(), "id")]
+
                 arguments["columns_to_compute_norms_for"] = column_set
                 arguments["input_query_sql"] = query_sql
                 arguments["dump_lp_program_file"] = f"{dump_lp_program_path}/{benchmark}_full_estimations_{query_id}.lp"
 
                 # estimation with one of the methods
                 this_estimate, p_norms = estimate_p_norms(**arguments)
-
+                if method == "fast_compute":
+                    print(this_estimate, p_norms)
                 if method == "compute_p_norms":
                     for alias_column_pair in sorted(p_norms.keys()):
                         # new query identifier combining id and for which var the norms are computed,
@@ -204,7 +216,6 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
         for p, norms_list in method_to_p_norms_per_p["single_gby_cond"].items():
             result_dictionary["single_gbys_l" + str(p)] = norms_list
 
-    print(result_dictionary)
     result = pd.DataFrame(result_dictionary)
     result.sort_values("QueryID", inplace=True)
 
@@ -295,7 +306,7 @@ def build_benchmarks(benchmark, groupby: bool | None = None):
 
 
 def estimation_benchmarks(benchmark, verbose=False, workload_file=None, overwrite_columns_to_compute_norms_for=None,
-                          groupby: bool | None = None):
+                          groupby: bool | None = None, second_workload_file: str | None = None):
     # for benchmark in [  # "stats",
     #    "joblight"  # , "jobrange", "jobjoin",
     # "sqlstorm_job"
@@ -311,7 +322,9 @@ def estimation_benchmarks(benchmark, verbose=False, workload_file=None, overwrit
     )
 
     estimation_experiment(config, verbose=verbose, workload_file=workload_file,
-                          overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for)
+                          overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
+                          include_fast_compute=(second_workload_file is not None),
+                          second_workload_file=second_workload_file)
 
 
 def compute_true_norms_as_df(con, benchmark_query, query_id: int | str = 1) -> pd.DataFrame:
@@ -391,7 +404,8 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
             # setting an additional output column to reference when building the degree sequences
 
             skip_alias = True
-            if skip_alias and column_to_compute_norms_for and overwrite_columns_to_compute_norms_for[0][0].lower() == "t":
+            if skip_alias and overwrite_columns_to_compute_norms_for and overwrite_columns_to_compute_norms_for[0][
+                0].lower() == "t":
                 # quick fix
                 if "cte4" in benchmark_query:
                     alias_to_use = "cte4"
@@ -440,7 +454,6 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
                 result.to_csv(result_path, index=False, mode="a", header=False)
 
     # sorting by QueryID to have consistent ordering with the estimations .csv
-    print(result_path)
     df = pd.read_csv(result_path)
     df.sort_values("QueryID", inplace=True)
     df.to_csv(result_path, index=False)
@@ -448,7 +461,7 @@ def compute_outputs_true_lp_norms(benchmark: str = "joblight",
 
 def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=False, test_type="accuracy_acyclic",
                                        stop_plotting_early=True, stop_plotting_after=10, plot_title: str | None = None,
-                                       paper_version=False):
+                                       paper_version=False, compare_CTEs=False):
     """loads the estimated and true norms and plots the overestimation_quotient = estimated_norm / true_norm"""
 
     filepath_true_norms = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/true_lp_norms.csv"
@@ -457,12 +470,12 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     if plot_title:
         plot_title = plot_title.replace(" ", "_")
 
-        if "+" in plot_title:
-            folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{plot_title}"
-            os.makedirs(folder, exist_ok=True)
-            filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
-        else:
-            filepath_q_errors = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_q_errors.csv"
+    if plot_title and "+" in plot_title:
+        folder = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/combinations/{plot_title}"
+        os.makedirs(folder, exist_ok=True)
+        filepath_q_errors = folder + f"/lpbound_{benchmark}_q_errors.csv"
+    else:
+        filepath_q_errors = f"{LpBoundPaths.RESULTS_DIR}/{test_type}/{benchmark}/lpbound_{benchmark}_q_errors.csv"
 
     true_norms_df = pd.read_csv(filepath_true_norms)
     estimated_norms_df = pd.read_csv(filepath_estimated_norms)
@@ -530,7 +543,7 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             elif overestimation_quotient < 1 - 0.001 and check_for_underestimation:
 
                 print(f"Underestimation on {query_id} for p={str(p)}: {str(overestimation_quotient)}")
-                print("true:  ", true_norm)
+                print("true:      ", true_norm)
                 print("estimated: ", estimated_norm)
                 print("loose estimate ", estimated_norm_looser_bounds)
                 print("difference est to loose est: ", diff)
@@ -620,6 +633,8 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         plt.legend()
     if plot_title and not paper_version:
         count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
+        if count_plotted_queries == 1:
+            plt.title(plot_title + " (1 Query)")
         plt.title(plot_title + f" ({count_plotted_queries} Queries)")
     plt.tight_layout()
     if paper_version:
@@ -729,7 +744,8 @@ def label_group_boxplot(ax, data):
         ypos -= .1
 
 
-def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
+def plot_overestimation_comparison(benchmark, test_type, all_join_orderings, size2x = False):
+
     """compares different benchmark types overestimations (q-errors) by plotting the boxplots next to each other"""
     # dict first (upper) join type -> snd (lower) join type -> list of all q-errors
     # data_dict: dict[str, dict[str, list[float]]] = {}
@@ -743,7 +759,6 @@ def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
         cur_overestimation_df = pd.read_csv(filepath_q_errors)
         cur_dict = cur_overestimation_df.to_dict()
         cur_l1_overestimates = [cur_dict["1"][row] for row in cur_dict["1"].keys()]
-        print(cur_l1_overestimates)
         combine_left_and_right_outer = False
 
         # if (cur_types[0] not in data_dict
@@ -752,7 +767,12 @@ def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
 
         if not combine_left_and_right_outer:
             num_queries = len(cur_l1_overestimates)
-            data_dict[(cur_types[0] + "+\n" + cur_types[1] + "\n" + f"({num_queries} Queries)")] = cur_l1_overestimates
+            name = cur_types[0] + "+\n" + cur_types[1] + "\n"
+            if num_queries == 1:
+                name += "(1 Query)"
+            else:
+                name += f"({num_queries} Queries)"
+            data_dict[name] = cur_l1_overestimates
         else:
             if cur_types[0] == "RIGHT":
                 if cur_types[1] == "RIGHT":
@@ -778,6 +798,9 @@ def plot_overestimation_comparison(benchmark, test_type, all_join_orderings):
     ax.set_xticklabels(list(data_dict.keys()))
     ax.set_xlim(.5, ly + .5)
 
+    if size2x:
+        cur_width = fig.get_figwidth()
+        fig.set_figwidth(cur_width * 2)
     plt.tight_layout()
     fig.subplots_adjust(bottom=0.2)
 
@@ -1147,7 +1170,10 @@ def bring_sql_into_format(full_query, schema_data):
     # TODO also might need to add that not null part when converting from group-by to distinct...
 
     # re-adding subquery into main query
-    main_query_ast.set("with", subquery_ast)
+    with_keyword = "with"  # TODO need to fix an SQLGlot version to not need to differentiate between with and with_
+    if "with_" in main_query_ast.args:
+        with_keyword = "with_"
+    main_query_ast.set(with_keyword, subquery_ast)
     full_query = main_query_ast.sql()
 
     # bringing everything into a single line
@@ -1314,7 +1340,7 @@ def convert_joblight_to_nested_CTEs():
         new_sql.strip()
         assert new_sql
         output_queries.append(new_sql)
-
+    assert len(queries) == len(output_queries)
     with open(output_file, "w") as f:
         f.writelines("\n".join(output_queries) + "\n")
 
@@ -1546,7 +1572,7 @@ def export_figure(fig, path, preview_width=800):
 
 if __name__ == "__main__":
     # convert_joblight_to_nested_CTEs()
-
+    # exit()
     count_joins = False
     if count_joins:
         count_join_occurrences()
@@ -1558,14 +1584,13 @@ if __name__ == "__main__":
         configure_style()
 
     # enable once to build benchmarks
-    rebuild_benchmarks = True
+    rebuild_benchmarks = False
     if rebuild_benchmarks:
-        build_benchmarks("joblight", groupby=False)
-        build_benchmarks("joblight", groupby=True)
+        # build_benchmarks("joblight", groupby=False)
+        # build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
-        # build_benchmarks("tpcds", groupby=True)
-        # build_benchmarks("tpcds", groupby=False)
-
+        build_benchmarks("tpcds", groupby=True)
+        build_benchmarks("tpcds", groupby=False)
     re_write_subqueries = False
     if re_write_subqueries:
         write_subqueries_to_file([1])
@@ -1624,7 +1649,7 @@ if __name__ == "__main__":
     benchmarks_to_use = [
         "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
-    use_nested_CTEs = True
+    use_nested_CTEs = False
 
     for og_benchmark_name in benchmarks_to_use:
         if "gby" in og_benchmark_name:
@@ -1636,14 +1661,16 @@ if __name__ == "__main__":
             benchmark = og_benchmark_name.split("_")[0]
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Subqueries.sql"
             enable_groupby = True
-        elif use_nested_CTEs:
-            benchmark = og_benchmark_name
-            workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries_as_CTEs.sql"
-            enable_groupby = False
         else:
             benchmark = og_benchmark_name
             workload_file = None
             enable_groupby = True if "tpcds" in benchmark else False
+
+        if use_nested_CTEs:
+            benchmark = og_benchmark_name
+            second_workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}/{benchmark}Queries_as_CTEs.sql"
+        else:
+            second_workload_file = None
 
         # build_benchmarks(benchmark, enable_groupby)
         # for non group by benchmarks still need to manually add columns_to_compute_norms_for
@@ -1655,7 +1682,8 @@ if __name__ == "__main__":
 
         verbose = False
         estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,
-                              overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for)
+                              overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
+                              second_workload_file=second_workload_file)
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
             schema_data: BenchmarkSchema = json.load(f)
 
@@ -1668,9 +1696,8 @@ if __name__ == "__main__":
         else:
             cols_to_compute = ""
         plot_title = "accuracy_acyclic_" + og_benchmark_name + "_" + cols_to_compute
-        if use_nested_CTEs:
+        if workload_file and "CTE" in workload_file:
             plot_title += "_nested_CTEs"
-        compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False, stop_plotting_early=True,
-                                           stop_plotting_after=5, plot_title=plot_title, paper_version=paper_version)
-
-    # TODO compare against self join solution
+        compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=use_nested_CTEs, stop_plotting_early=True,
+                                           stop_plotting_after=5, plot_title=plot_title, paper_version=paper_version,
+                                           compare_CTEs=use_nested_CTEs)

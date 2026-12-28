@@ -582,21 +582,21 @@ def full_outer_join_estimation(query, left_table_alias, right_table_alias,
                                                         config, injected_norms, left_join_column, right_join_column)
         min_l0 = l0_left_side
 
-    # Overwriting l0 norms of the join columns. For those the assumption that as many distinct values join as possible does not hold.
+    # Updating the norms of the join columns. We add the l0 again as individual degrees of 1 to account for them being in the outer part...
     # The highest l0 norm for the join column gets produced when no values join. Then the l0 is l0_left + l0_right
     left_key = (left_table_alias, left_join_column)
     right_key = (right_table_alias, right_join_column)
 
-    # overwriting the computed l0 norms with the sum of both input norms. (For the join column only)
     for join_col_key in [left_key, right_key]:
         if join_col_key in output_statistics:  # TODO a better/similar check would be that the key is similar to the columns_to_compute_norms_for
             output_statistics[join_col_key][0] = l0_left_side + l0_right_side
             # this even applies to all degrees, just with less impact -> add the l0 everywhere
-            for p in range(1, len(output_statistics[join_col_key])):
+            for p in range(1, len(output_statistics[join_col_key]) - 1):
                 cur_norm = output_statistics[join_col_key][p]
                 sum_of_powers = cur_norm ** p
                 sum_of_powers += min_l0
                 output_statistics[join_col_key][p] = sum_of_powers ** (1 / p)
+            output_statistics[join_col_key][0] += min_l0
 
     # TODO check if/how we can update outputs for non-joining columns as well... maybe add the l0 for the join column there as well?
 
@@ -877,12 +877,12 @@ def check_FK(table_name, column_name, path_to_PK_FK_schema=None):
                 if ("column" in foreign_key_dict and foreign_key_dict["column"].lower() == column_name.lower()) or (
                         "columns" in foreign_key_dict and column_name.lower() in foreign_key_dict["columns"]):
                     # its called "columns" if there is more than one column forming a FK -> kind of still means it is not a PK
-                    print("declared foreign key")
+                    # print("declared foreign key")
                     return True  # FK
 
     # TODO case of neither?
     # assert False, "column could neither be identified as primary key nor foreign key"
-    print("not declared as PK or FK")
+    # print("not declared as PK or FK")
     return True  # -> Fallback to FK should be fine. FK is likely closer to undeclared key. PKs should always be declared
 
 
@@ -994,13 +994,19 @@ def build_special_join_benchmark(benchmark="sqlstorm_tpc-ds", join_types_to_hand
                             if len(query_body) == 3:
                                 query_sql, query_join_list, pk_fk_status = query_body
                                 if len(query_join_list) < depth:
-                                    # query contains too few join (only 1 join, buth depth 2) -> skip
+                                    # query contains too few join (only 1 join, but depth 2) -> skip
                                     continue
                             else:
                                 query_sql = query_body
                                 query_join_list = None
                                 pk_fk_status = ""
                             if use_jsonl:
+                                combine_outer = False
+                                if combine_outer:
+                                    for i in range(len(query_join_list)):
+                                        cur_join_type = query_join_list[i]
+                                        if cur_join_type in ["LEFT", "RIGHT", "FULL"]:
+                                            query_join_list[i] = "OUTER"
                                 data_dict = {"id": query_id, "query": query_sql, "join_list": query_join_list,
                                              "pk_fk_status": pk_fk_status}
                                 json_str = json.dumps(data_dict)
@@ -1140,7 +1146,6 @@ def estimate_benchmark(benchmark="sqlstorm_tpc-ds_SEMI", update_schema=False, us
                     and not specific_join_order_to_use == ["ANY_2"]):
                 continue
             if (pk_fk_status == "PK-FK" and only_FK_FK) or (pk_fk_status == "FK-FK" and only_PK_FK):
-                print("Skipping some of pk/fk-fk join types")
                 continue
         else:
             query_id = cur_query_id
@@ -1330,57 +1335,64 @@ if __name__ == "__main__":
     benchmark_est = True
     use_jsonl = True
 
+    # db_manager = DatabaseManager(benchmark_schema=schema_data)
+    # con = db_manager.create_or_load_db(read_only=True)
     # building queries with 2 joins
     # build_special_join_benchmark(join_types_to_handle=["ANY"], use_jsonl=use_jsonl, depth=2)
     # exit()
     # TODO test base SQLStorm-TPC-DS benchmark
-
+    # print_explain_tree(query_8674_exact, con)
+    # ast = parse_one(query_8674_exact)
+    # print(repr(ast))
+    # exit()
     if benchmark_est:
         join_types = [
             # "SEMI",
             # "RIGHT_SEMI",
-            # "ANTI", "RIGHT_ANTI",
+            # "ANTI", #"RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
-            "LEFT",
+            # "LEFT",
             # "RIGHT",
-            # "FULL"
+            "FULL"
         ]
         # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=True, mark_PK_FK=True)
         # exit()
-        use_ANY_2 = False
+        use_ANY_2 = True
         if use_ANY_2:
             join_types = ["ANY_2"]
         for join_type in join_types:
             print(join_type)
             benchmark = "sqlstorm_tpc-ds" + "_" + join_type
 
-            group_specific_join_orderings = False
+            group_specific_join_orderings = True
             if group_specific_join_orderings:
                 all_join_types = ["INNER",
                                   "SEMI", "RIGHT_SEMI",
                                   # "ANTI", "RIGHT_ANTI",
-                                  "LEFT", "RIGHT", "FULL"
-                                                   "OUTER"
+                                  "LEFT", "RIGHT", "FULL",
+                                  # "OUTER"
                                   ]
                 # for simplified graph that only shows inner + outer combinations
-                all_join_types = ["INNER", "OUTER"]
-                all_join_orderings = [[type1, type2] for type1 in all_join_types for type2 in all_join_types]
-                all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
+                # all_join_types = ["INNER", "OUTER"]
+                all_join_orderings = [[type1, type2] for type1 in ["FULL"] for type2 in all_join_types]
+                #all_join_orderings.remove(["INNER", "INNER"])  # takes too long to estimate. TODO add back for full est.
                 # all_join_orderings = [["INNER", "RIGHT"]]
                 # for other_type in all_join_types:
                 #    all_join_orderings.remove([other_type, "INNER"])
+                accuracy_acyclic.plot_overestimation_comparison(benchmark, test_type="exotic_joins", all_join_orderings=all_join_orderings,)
+                exit()
             else:
                 all_join_orderings = [[join_type]]
 
             # use_base_schema = True if join_type == "ANY_2" else False
             use_base_schema = True  # Always use the sqlstorm-tpcds base schema to save on rebuilding the stats...
-            if use_base_schema:  # TODO enable after building stats once to save time
+            if use_base_schema:  # TODO build stats only once to save time
                 rebuild_stats = False
             else:
                 rebuild_stats = True
             # TODO write an estimate benchmark function that just measures l1?
             only_PK_FK = False
-            only_FK_FK = True
+            only_FK_FK = False
             for join_order in all_join_orderings:
                 print("current join order", join_order)
                 estimated_queries = estimate_benchmark(benchmark, update_schema=False, use_jsonl=use_jsonl,
@@ -1400,7 +1412,7 @@ if __name__ == "__main__":
                     accuracy_acyclic.compare_true_and_estimated_p_norms(benchmark, plot_loose_bounds=False,
                                                                         test_type="exotic_joins",
                                                                         stop_plotting_early=True,
-                                                                        stop_plotting_after=-1, plot_title=plot_title,
+                                                                        stop_plotting_after=2, plot_title=plot_title,
                                                                         paper_version=True)
 
                 except Exception as e:
@@ -1485,7 +1497,6 @@ if __name__ == "__main__":
 # On the other hand, those special join types are only needed (at least in theory) for correlated subqueries, which my subquery handling doesn't support, either.
 # https://duckdb.org/2023/05/26/correlated-subqueries-in-sql
 
-# TODO TODO: update pyproject.toml to include a higher DuckDB version that supports "explain (format JSON)"
 # print(con.execute("""SELECT * FROM duckdb_optimizers();""").fetchall())
 # gives:
 # [('expression_rewriter',), ('filter_pullup',), ('filter_pushdown',), ('empty_result_pullup',), ('cte_filter_pusher',), ('regex_range',), ('in_clause',),
