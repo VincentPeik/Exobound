@@ -62,6 +62,8 @@ def estimate_p_norms(
     # return cardinality_estimate, p_norms
     # handle CTEs with a specific function
     if "with" in input_query_sql.lower():
+        if not compute_p_norms:
+            columns_to_compute_norms_for = None
         # pass arguments to the subquery handling function
         dump_lp_folder = dump_lp_program_file.split(".")[0] if dump_lp_program_file else None
         cardinality_estimate, p_norms = estimate_query_with_subqueries(query=input_query_sql,

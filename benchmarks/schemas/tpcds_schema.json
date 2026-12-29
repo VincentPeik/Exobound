@@ -529,7 +529,10 @@
             "C_PREFERRED_CUST_FLAG",
             "C_EMAIL_ADDRESS",
             "C_BIRTH_COUNTRY",
-            "C_LOGIN"
+            "C_LOGIN",
+            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID */ /* LIMIT 100; */",
+            "C_CUSTOMER_SK /* ORDER BY C_CUSTOMER_ID, C_SALUTATION, C_FIRST_NAME, C_LAST_NAME, C_PREFERRED_CUST_FLAG */ /*       , C_BIRTH_DAY, C_BIRTH_MONTH, C_BIRTH_YEAR, C_BIRTH_COUNTRY, C_LOGIN, C_EMAIL_ADDRESS */ /*       , C_LAST_REVIEW_DATE_SK, CTR_TOTAL_RETURN */ /* LIMIT 100; */",
+            "C_CUSTOMER_SK /*  AND CNT BETWEEN 15 AND 20 */ /* ORDER BY C_LAST_NAME, C_FIRST_NAME, C_SALUTATION, C_PREFERRED_CUST_FLAG DESC, SS_TICKET_NUMBER; */"
         ],
         "STORE": [
             "S_STORE_SK",
@@ -594,6 +597,19 @@
         "CALL_CENTER": [
             "CC_CALL_CENTER_SK",
             "CC_NAME"
+        ],
+        "S_STORE_SK /*                        FROM CUSTOMER_TOTAL_RETURN CTR2 */ /*                         WHERE CTR1": [
+            "CTR_STORE_SK = CTR2.CTR_STORE_SK) */ /* AND */"
+        ],
+        "CTR1": [
+            "CTR_CUSTOMER_SK",
+            "CTR_STORE_SK"
+        ],
+        "CA_ADDRESS_SK /*                         FROM CUSTOMER_TOTAL_RETURN CTR2 */ /*                        WHERE CTR1": [
+            "CTR_STATE = CTR2.CTR_STATE) */ /* AND */"
+        ],
+        "D_DATE_SK /* # REMOVED ALL TABLE ALIAS QUALIFIERS": [
+            " E.G. STORE_SALES.SS_SOLD_DATE_SK -> SS_SOLD_DATE_SK */"
         ]
     },
     "equality_predicate_variables": {

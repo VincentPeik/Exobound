@@ -162,8 +162,6 @@ def run_base_lp_solver(
             target_var = str(columns_to_compute_norms_for_to_join_pool[col_to_compute_for])
 
             for p in ps_to_compute:
-                if overwrite_p is not None:
-                    p = overwrite_p
                 if compute_p_norms:
                     if p == 0:
                         if join_pool_domain_size:
@@ -249,7 +247,11 @@ def run_base_lp_solver(
     if compute_p_norms or compute_p_norms_fast:
         if verbose:
             print("resulting p-norms", p_norms)
+
         one_column = list(p_norms.keys())[0]
+        if overwrite_p:
+            return p_norms[one_column][overwrite_p], {}
+
         solution_cardinality = p_norms[one_column][1]
         return solution_cardinality, p_norms  # TODO check output type change. conflicting with demo_mode which outputs "active_constraints"
     else:

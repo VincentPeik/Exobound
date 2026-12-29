@@ -26,7 +26,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lpbound.config.benchmark_schema import load_benchmark_schema, BenchmarkSchema
 from lpbound.config.lpbound_config import LpBoundConfig
 from lpbound.config.paths import LpBoundPaths
-from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate_p_norms
+from lpbound.acyclic.lpbound import build_lpbound_statistics, estimate_p_norms, estimate
 
 from benchmarks.approaches.postgres.postgres import DatabaseConnection, get_dbConn
 from benchmarks.approaches.duckdb_helper.duckdb_helper import (
@@ -147,7 +147,7 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
             if overwrite_columns_to_compute_norms_for is None and config.enable_groupby:
                 columns_to_compute_norms_for = extract_groupby_vars_from_sql(query_sql, load_benchmark_schema(config))
                 columns_to_compute_norms_for = [(alias, column.lower()) for (alias, column) in
-                                                columns_to_compute_norms_for]
+                                                sorted(columns_to_compute_norms_for)]
             else:
                 columns_to_compute_norms_for = overwrite_columns_to_compute_norms_for
             use_multiple_columns_at_once = True  # TODO more like a temporary switcher. revert to just using all columns (or whatever is best) TODO probably just keep this
@@ -200,6 +200,10 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
                             assert norm
                             method_to_p_norms_per_p[method][p].append(norm)
 
+    print("time spend solving p-norm LPs", timer_p_norms.total_time)
+    print("time spend computing norms fast (incl. solving reg LP)", timer_p_norms_fast.total_time)
+    print("time spend solving reg LpBound LP only", timer_lpbound.total_time)
+
     result_dictionary = {
         "QueryID": this_query_ids,
         "lpbound_Estimate": estimates,
@@ -220,10 +224,6 @@ def estimation_experiment(config: LpBoundConfig, verbose: bool = False, workload
     result.sort_values("QueryID", inplace=True)
 
     result.to_csv(f"{estimation_result_path}/lpbound_{benchmark}_full_estimations.csv", index=False)
-
-    print("time spend solving p-norm LPs", timer_p_norms.total_time)
-    print("time spend computing norms fast (incl. solving reg LP)", timer_p_norms_fast.total_time)
-    print("time spend solving reg LpBound LP only", timer_lpbound.total_time)
 
     # TODO write times to some file for plotting...
     path_times_log = f"{estimation_result_path}/times.csv"
@@ -486,8 +486,8 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     p_values = list(range(0, 11 + 1))
 
     # TODO integrate better
-    if test_type == "accuracy_acyclic":
-        prefix_to_use = "single_gbys"  # "loose_est" for the fast_compute of p_norms and "single_gbys" for the version with single gby condition
+    if test_type == "accuracy_acyclic" and plot_loose_bounds:
+        prefix_to_use = "loose_est"  # "loose_est" for the fast_compute of p_norms and "single_gbys" for the version with single gby condition
     else:
         prefix_to_use = ""
     overestimation_dict = {}
@@ -647,6 +647,34 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
     else:
         plt.show()
 
+    # comparing CTE and regular version.
+    if plot_loose_bounds and compare_CTEs:
+        fig = plt.figure()
+        plt.boxplot([[overestimation_dict_looser_bounds[query_id][p] - overestimation_dict[query_id][p] for query_id in
+                      overestimation_dict.keys()] for p in p_values],
+                     positions=positions_A, widths=0.25)
+        plt.xticks(np.arange(0, 12), p_labels)
+        plt.yscale('linear')
+        plt.ylabel("difference one-shot q-error - CTE q-error (absolute difference)")
+        plt.xlabel(r"$\ell_p$-norm")
+        if plot_loose_bounds:
+            plt.legend()
+        if plot_title and not paper_version:
+            count_plotted_queries = len(true_norms_dict["QueryID"]) - count_skipped_rows
+            if count_plotted_queries == 1:
+                plt.title(plot_title + " (1 Query)")
+            plt.title(plot_title + f" ({count_plotted_queries} Queries)")
+        plt.tight_layout()
+        if paper_version:
+            folder = str(LpBoundPaths.OUTPUT_DIR) + "/figures/"
+            if plot_title:
+                filename = plot_title + "_overestimation_CTE_vs_One-shot.pdf"
+            else:
+                filename = "comparison.pdf"
+            export_figure(fig, folder + filename)
+        else:
+            plt.show()
+
     for i in row_numbers:
         if stop_plotting_early and i >= stop_plotting_after:
             # don't plot each column's norms individually if there are too many
@@ -654,12 +682,13 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
 
         query_id_name = true_norms_dict["QueryID"][i]
         fig = plt.figure()
+
         if not paper_version:
             plt.title("p_norms for " + str(query_id_name))
 
-        plt.scatter([str(p) for p in p_values], [estimated_norms_dict["l" + str(p)][i] for p in p_values],
+        plt.scatter(p_labels, [estimated_norms_dict["l" + str(p)][i] for p in p_values],
                     label="estimated norm", color="C1")
-        plt.scatter([str(p) for p in p_values], [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm",
+        plt.scatter(p_labels, [true_norms_dict["l" + str(p)][i] for p in p_values], label="true norm",
                     color="C0")
         if plot_loose_bounds:
             plt.scatter([str(p) for p in p_values],
@@ -668,6 +697,9 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
             # TODO also compare using gby to not using gby
 
         plt.yscale('log')
+        from matplotlib.ticker import LogLocator
+        ax = plt.gca()
+        ax.yaxis.set_minor_locator(LogLocator(base=10, subs=range(2, 10)))
         plt.ylabel(r"norm value (log scale)")
         plt.xlabel(r"$\ell_p$-norm")
         # TODO idk if having a fixed scale is that helpful
@@ -676,9 +708,11 @@ def compare_true_and_estimated_p_norms(benchmark="joblight", plot_loose_bounds=F
         plt.tight_layout()
         if paper_version:
             if plot_title:
-                filename = plot_title + "individual_norms_" + str(i) + ".pdf"
+                filename = plot_title + "individual_norms_" + str(i)
             else:
-                filename = "individual_norms_" + str(i) + ".pdf"
+                filename = "individual_norms_" + str(i)
+            filename += "_" + query_id_name
+            filename += ".pdf"
             export_figure(fig, str(LpBoundPaths.OUTPUT_DIR) + "/figures/" + filename)
         else:
             plt.show()
@@ -744,8 +778,7 @@ def label_group_boxplot(ax, data):
         ypos -= .1
 
 
-def plot_overestimation_comparison(benchmark, test_type, all_join_orderings, size2x = False):
-
+def plot_overestimation_comparison(benchmark, test_type, all_join_orderings, size2x=False):
     """compares different benchmark types overestimations (q-errors) by plotting the boxplots next to each other"""
     # dict first (upper) join type -> snd (lower) join type -> list of all q-errors
     # data_dict: dict[str, dict[str, list[float]]] = {}
@@ -1225,7 +1258,7 @@ def plot_full_query_estimations(data_estimates=None, x_labels=("1", "30", "34"))
     fig, ax = plt.subplots()
 
     for i, label in enumerate(labels):
-        ax.bar(x + (i - 1) * width, data[i], width, label=label)
+        ax.bar(x + (i - 1) * width, data[i], width, label=label, alpha=0.75)
 
     ax.set_xticks(x)
     ax.set_xticklabels(x_labels)
@@ -1233,11 +1266,11 @@ def plot_full_query_estimations(data_estimates=None, x_labels=("1", "30", "34"))
     ax.set_ylabel("Estimated Cardinality")
     # ax.set_yscale("log")
     ax.legend()
-    ax.legend()
+    ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5))
     plt.yscale("log")
     plt.tight_layout()
 
-    plt.savefig(f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.pdf", dpi=1200)
+    export_figure(fig, f"{LpBoundPaths.OUTPUT_DIR}/figures/barplot.pdf")
 
 
 # from https://stackoverflow.com/a/73248888
@@ -1523,6 +1556,7 @@ def configure_style():
         "ytick.major.size": 2.5,
         "xtick.major.width": 1.0,
         "ytick.major.width": 1.0,
+        "ytick.minor.visible": True,
 
         "lines.linewidth": 3.0,
         "lines.markersize": 7.5,
@@ -1586,11 +1620,11 @@ if __name__ == "__main__":
     # enable once to build benchmarks
     rebuild_benchmarks = False
     if rebuild_benchmarks:
-        # build_benchmarks("joblight", groupby=False)
+        build_benchmarks("joblight", groupby=False)
         # build_benchmarks("joblight", groupby=True)
         # build_benchmarks("jobrange", groupby=True)
-        build_benchmarks("tpcds", groupby=True)
-        build_benchmarks("tpcds", groupby=False)
+        # build_benchmarks("tpcds", groupby=True)
+        # build_benchmarks("tpcds", groupby=False)
     re_write_subqueries = False
     if re_write_subqueries:
         write_subqueries_to_file([1])
@@ -1640,21 +1674,22 @@ if __name__ == "__main__":
 
             lp_folder = f"{LpBoundPaths.OUTPUT_DIR}/lp_programs/tpcds_sub_query/"
             for method, args in method_to_args.items():
-                card_est, _ = estimate_p_norms(query_compact, config, lp_folder, verbose=False, **args)
+                card_est = estimate(query_compact, config, lp_folder, verbose=False, **args)
+                # estimate_p_norms(query_compact, config, lp_folder, verbose=False, **args)
                 result_dict[method].append(card_est)
 
         plot_full_query_estimations(result_dict, query_ids_to_process)
         exit()
 
     benchmarks_to_use = [
-        "joblight_gby"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
+        "joblight"]  # "joblight", "stats", "jobrange", "jobjoin", "tpcds"] # "joblight_gby", "jobrange_gby"
 
-    use_nested_CTEs = False
+    use_nested_CTEs = True
 
     for og_benchmark_name in benchmarks_to_use:
         if "gby" in og_benchmark_name:
             benchmark = og_benchmark_name.split("_")[0]  # jobrange_gby -> jobrange; joblight_gby -> joblight
-            variant = "small"  # "small", "mixed", "large"
+            variant = "large"  # "small", "mixed", "large"
             workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/{benchmark}_gby/{benchmark}_groupby_{variant}.sql"
             enable_groupby = True
         elif "subqueries" in og_benchmark_name:
@@ -1664,7 +1699,10 @@ if __name__ == "__main__":
         else:
             benchmark = og_benchmark_name
             workload_file = None
+            # workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/joblight/joblightQueries_as_CTEs.sql"
+            # workload_file = f"{LpBoundPaths.WORKLOADS_DIR}/joblight/joblightQueries.sql"
             enable_groupby = True if "tpcds" in benchmark else False
+            enable_groupby = False  # for the case where there is a main query
 
         if use_nested_CTEs:
             benchmark = og_benchmark_name
@@ -1674,22 +1712,22 @@ if __name__ == "__main__":
 
         # build_benchmarks(benchmark, enable_groupby)
         # for non group by benchmarks still need to manually add columns_to_compute_norms_for
-        if enable_groupby == False:
+        if enable_groupby == False and "job" in benchmark:
             overwrite_columns_to_compute_norms_for = [
                 ("T", "id"), ]  # ("T", "kind_id")] #TODO revert? [("T", "production_year"), ]
         else:
             overwrite_columns_to_compute_norms_for = None
 
         verbose = False
-        estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,
-                              overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
-                              second_workload_file=second_workload_file)
+        #estimation_benchmarks(benchmark, verbose=verbose, workload_file=workload_file, groupby=enable_groupby,
+        #                      overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
+        #                      second_workload_file=second_workload_file)
         with open(f"{LpBoundPaths.SCHEMAS_DIR}/{benchmark}_schema.json", "r") as f:
             schema_data: BenchmarkSchema = json.load(f)
 
-        compute_outputs_true_lp_norms(benchmark,
-                                      overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
-                                      workload_file=workload_file, schema_data=schema_data, )
+        #compute_outputs_true_lp_norms(benchmark,
+        #                              overwrite_columns_to_compute_norms_for=overwrite_columns_to_compute_norms_for,
+        #                              workload_file=workload_file, schema_data=schema_data, )
         if overwrite_columns_to_compute_norms_for is not None:
             cols_to_compute = overwrite_columns_to_compute_norms_for[0][0] + "_" + \
                               overwrite_columns_to_compute_norms_for[0][1]

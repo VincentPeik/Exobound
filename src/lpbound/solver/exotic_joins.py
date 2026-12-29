@@ -1352,11 +1352,11 @@ if __name__ == "__main__":
             # "ANTI", #"RIGHT_ANTI",
             # TODO double check if these exist at all in SQLStorm -> a few exist, but I guess also get thrown out or smth?
             # "LEFT",
-            # "RIGHT",
-            "FULL"
+            "RIGHT",
+            #"FULL"
         ]
-        # build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=True, mark_PK_FK=True)
-        # exit()
+        build_special_join_benchmark(join_types_to_handle=join_types, use_jsonl=True, mark_PK_FK=True)
+        exit()
         use_ANY_2 = True
         if use_ANY_2:
             join_types = ["ANY_2"]
